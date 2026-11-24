@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_vallheim_organizer_list" model="ir.ui.view">
+        <field name="name">vallheim.organizer.list</field>
+        <field name="model">vallheim.organizer</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="code" string="Номер"/>
+                <field name="name" string="Имя"/>
+                <field name="phone" string="Телефон"/>
+                <field name="telegram"/>
+                <field name="vk"/>
+                <field name="instagram"/>
+                <field name="event_count" string="Мероприятий"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_vallheim_organizer_form" model="ir.ui.view">
+        <field name="name">vallheim.organizer.form</field>
+        <field name="model">vallheim.organizer</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <div class="oe_title">
+                        <label for="name"/>
+                        <h1><field name="name" placeholder="Организатор…"/></h1>
+                        <field name="code"/>
+                    </div>
+                    <group>
+                        <group string="Контакты">
+                            <field name="phone"/>
+                            <field name="telegram"/>
+                            <field name="vk"/>
+                            <field name="instagram"/>
+                            <field name="website"/>
+                        </group>
+                        <group>
+                            <field name="event_count"/>
+                            <field name="notes"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Мероприятия">
+                            <field name="event_ids" readonly="1">
+                                <list>
+                                    <field name="code"/>
+                                    <field name="name"/>
+                                    <field name="city_id"/>
+                                    <field name="date_from"/>
+                                    <field name="status"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_vallheim_organizer" model="ir.actions.act_window">
+        <field name="name">Организаторы</field>
+        <field name="res_model">vallheim.organizer</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <record id="view_vallheim_event_title_list" model="ir.ui.view">
+        <field name="name">vallheim.event.title.list</field>
+        <field name="model">vallheim.event.title</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="event_count"/>
+                <field name="city_names"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_vallheim_event_title" model="ir.actions.act_window">
+        <field name="name">Названия мероприятий</field>
+        <field name="res_model">vallheim.event.title</field>
+        <field name="view_mode">list</field>
+    </record>
+</odoo>

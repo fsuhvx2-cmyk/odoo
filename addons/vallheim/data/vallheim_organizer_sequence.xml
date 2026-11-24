@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="seq_vallheim_organizer" model="ir.sequence">
+        <field name="name">Организатор Vallheim</field>
+        <field name="code">vallheim.organizer</field>
+        <field name="prefix">ОРГ</field>
+        <field name="padding">4</field>
+        <field name="company_id" eval="False"/>
+    </record>
+</odoo>

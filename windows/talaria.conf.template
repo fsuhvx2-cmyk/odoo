@@ -1,0 +1,32 @@
+[options]
+; Шаблон для Windows Odoo (официальный installer).
+; Подставьте пути и пароли после установки. Не коммитьте боевые секреты.
+
+admin_passwd = CHANGE_ME_MASTER_PASSWORD
+db_host = localhost
+db_port = 5432
+db_user = openpg
+db_password = openpgpwd
+db_name = odoo
+
+; Доступ с телефонов в LAN / Mobile Hotspot.
+http_interface = 0.0.0.0
+http_port = 8069
+
+; Типичный путь data после установки Odoo 18 на Windows:
+; data_dir = C:\Program Files\Odoo 18.0.xxxxxxxx\server\odoo
+; Лучше оставить data_dir из инсталлятора; при необходимости укажите явно.
+without_demo = all
+list_db = False
+proxy_mode = False
+
+; Каталог с web-клиентом Talaria (папка, внутри которой лежит web\index.html).
+; deploy_addon.ps1 проставит абсолютный путь автоматически.
+vallheim_releases_dir = C:\Talaria\releases
+
+; Секрет HMAC для токенов APK (не используйте admin_passwd).
+vallheim_app_release_secret = CHANGE_ME_LONG_RANDOM_SECRET
+
+; addons_path задаётся в службе/ярлыке Odoo или дописывается deploy_addon.ps1.
+; Пример:
+; addons_path = C:\Program Files\Odoo 18.0.xxxxxxxx\server\odoo\addons,C:\Talaria\addons

@@ -1,0 +1,306 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_vallheim_event_list" model="ir.ui.view">
+        <field name="name">vallheim.event.list</field>
+        <field name="model">vallheim.event</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="code" string="Номер" width="100px"/>
+                <field name="name" string="Название" width="240px"/>
+                <field name="venue_id" string="Площадка" width="180px"/>
+                <field name="date_from" string="С" width="110px"/>
+                <field name="date_to" string="По" width="110px"/>
+                <field name="recipient_id" string="Получатель" width="150px"/>
+                <field name="status" string="Статус" width="120px" widget="badge"
+                       decoration-info="status == 'draft'"
+                       decoration-warning="status == 'confirmed'"
+                       decoration-success="status == 'active'"
+                       decoration-muted="status == 'closed'"/>
+                <field name="table_count" string="Столов" width="90px"/>
+                <field name="turnover" string="ТО, ₽" width="120px"/>
+                <field name="profit" string="Заработок, ₽" width="120px"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_vallheim_event_form" model="ir.ui.view">
+        <field name="name">vallheim.event.form</field>
+        <field name="model">vallheim.event</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_confirm" type="object" string="Подтвердить"
+                            invisible="not show_confirm"
+                            groups="vallheim.group_admin"
+                            class="btn-primary o_vallheim_pipe_current"/>
+                    <button name="action_confirm" type="object" string="Подтвердить"
+                            invisible="show_confirm"
+                            disabled="1"
+                            groups="vallheim.group_admin"
+                            class="btn-secondary o_vallheim_pipe_idle"/>
+                    <button name="action_start_issue" type="object" string="Начать отпуск"
+                            invisible="not show_issue"
+                            groups="vallheim.group_admin,vallheim.group_warehouse"
+                            class="btn-primary o_vallheim_pipe_current"/>
+                    <button name="action_create_issue" type="object" string="Начать отпуск"
+                            invisible="show_issue or not enable_issue"
+                            groups="vallheim.group_admin,vallheim.group_warehouse"
+                            class="btn-secondary o_vallheim_pipe_done"/>
+                    <button name="action_start_issue" type="object" string="Начать отпуск"
+                            invisible="show_issue or enable_issue"
+                            disabled="1"
+                            groups="vallheim.group_admin,vallheim.group_warehouse"
+                            class="btn-secondary o_vallheim_pipe_idle"/>
+                    <button name="action_start" type="object" string="Идёт"
+                            invisible="not show_start"
+                            groups="vallheim.group_admin"
+                            class="btn-primary o_vallheim_pipe_current"/>
+                    <button name="action_start" type="object" string="Идёт"
+                            invisible="show_start"
+                            disabled="1"
+                            groups="vallheim.group_admin"
+                            class="btn-secondary o_vallheim_pipe_idle"/>
+                    <button name="action_close" type="object" string="Закрыть"
+                            invisible="not show_close"
+                            groups="vallheim.group_admin"
+                            class="btn-primary o_vallheim_pipe_current"/>
+                    <button name="action_close" type="object" string="Закрыть"
+                            invisible="show_close"
+                            disabled="1"
+                            groups="vallheim.group_admin"
+                            class="btn-secondary o_vallheim_pipe_idle"/>
+                    <button name="action_create_return" type="object" string="Приёмка товара"
+                            invisible="not show_return"
+                            groups="vallheim.group_admin,vallheim.group_warehouse"
+                            class="btn-primary o_vallheim_pipe_current"/>
+                    <button name="action_create_return" type="object" string="Приёмка товара"
+                            invisible="show_return or not enable_return"
+                            groups="vallheim.group_admin,vallheim.group_warehouse"
+                            class="btn-secondary o_vallheim_pipe_done"/>
+                    <button name="action_create_return" type="object" string="Приёмка товара"
+                            invisible="show_return or enable_return"
+                            disabled="1"
+                            groups="vallheim.group_admin,vallheim.group_warehouse"
+                            class="btn-secondary o_vallheim_pipe_idle"/>
+                    <button name="action_open_settlement" type="object" string="Расчёт с получателем"
+                            invisible="not show_settlement"
+                            groups="vallheim.group_admin"
+                            class="btn-primary o_vallheim_pipe_current"/>
+                    <button name="action_open_settlement" type="object" string="Расчёт с получателем"
+                            invisible="show_settlement"
+                            disabled="1"
+                            groups="vallheim.group_admin"
+                            class="btn-secondary o_vallheim_pipe_idle"/>
+                    <field name="show_confirm" invisible="1"/>
+                    <field name="show_issue" invisible="1"/>
+                    <field name="show_start" invisible="1"/>
+                    <field name="show_close" invisible="1"/>
+                    <field name="show_return" invisible="1"/>
+                    <field name="show_settlement" invisible="1"/>
+                    <field name="enable_issue" invisible="1"/>
+                    <field name="enable_return" invisible="1"/>
+                    <field name="status" widget="statusbar"
+                           statusbar_visible="draft,confirmed,active,closed"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <label for="name"/>
+                        <h1><field name="name" placeholder="Мероприятие…"/></h1>
+                        <field name="code"/>
+                    </div>
+                    <field name="pipeline_html" widget="html" nolabel="1" readonly="1" class="vallheim_pipeline_field"/>
+                    <div class="alert alert-warning" role="alert" invisible="not return_expected">
+                        Мероприятие закрыто. Ожидается приёмка товара на склад.
+                    </div>
+                    <group>
+                        <group>
+                            <field name="title_id" groups="vallheim.group_admin"/>
+                            <field name="city_id"/>
+                            <field name="venue_id"/>
+                            <field name="warehouse_id"/>
+                            <field name="director_id" groups="vallheim.group_admin"/>
+                            <field name="recipient_id" groups="vallheim.group_admin"
+                                   readonly="status in ('active', 'closed')"/>
+                            <field name="trade_kind"/>
+                            <field name="table_count"/>
+                        </group>
+                        <group>
+                            <field name="date_from"/>
+                            <field name="date_to"/>
+                            <field name="application_status"/>
+                            <field name="organizer_id"/>
+                            <field name="location_id" readonly="1"/>
+                            <field name="currency_id" invisible="1"/>
+                            <field name="return_expected" invisible="1"/>
+                            <field name="employee_ids" invisible="1"/>
+                        </group>
+                    </group>
+                    <group string="Касса" col="4">
+                        <field name="amount_cash" readonly="status not in ('active', 'closed')"/>
+                        <field name="amount_card" readonly="status not in ('active', 'closed')"/>
+                        <field name="amount_transfer" readonly="status not in ('active', 'closed')"/>
+                        <field name="cash_total"/>
+                    </group>
+                    <group string="Коммерция">
+                        <field name="rent_amount"/>
+                        <field name="rent_paid_by"/>
+                        <field name="rent_split"/>
+                        <field name="rent_split_mode" invisible="not rent_split"/>
+                        <field name="goods_share_percent"/>
+                        <field name="partner_settlement_due"/>
+                        <field name="partner_settlement_paid"/>
+                        <field name="partner_settlement_status"/>
+                    </group>
+                    <group string="Расчёт (отпуск − после − касса)" col="4">
+                        <field name="goods_issued_amount"/>
+                        <field name="goods_returned_amount"/>
+                        <field name="turnover"/>
+                        <field name="markup_plus"/>
+                        <field name="settlement_goods"/>
+                        <field name="director_due"/>
+                        <field name="employee_earn"/>
+                        <field name="tasting_value"/>
+                    </group>
+                    <p class="text-muted">
+                        ТО = сумма отпуска − сумма после мероприятия.
+                        Плюс = касса − ТО (наценка площадки, сотруднику).
+                        К расчёту = ТО × долю (обычно 60%).
+                        Итого директору = к расчёту + аренда (если аренду не платил сам сотрудник).
+                        Заработок сотрудника = касса − итого директору.
+                    </p>
+                    <notebook>
+                        <page string="План отгрузки" invisible="1">
+                            <field name="shipment_plan_ids" class="vallheim_spaced_list">
+                                <list editable="bottom">
+                                    <field name="product_id" string="Наименование" width="280px"/>
+                                    <field name="quantity" string="Граммы, г" width="140px"/>
+                                    <field name="purchase_price" string="Закуп за г, ₽" width="140px"/>
+                                    <field name="retail_price" string="Розница за г, ₽" width="140px"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Выдача и приёмка">
+                            <field name="issue_ids" class="vallheim_spaced_list">
+                                <list>
+                                    <field name="name" string="Номер" width="110px"/>
+                                    <field name="employee_id" string="Получатель" width="160px"/>
+                                    <field name="qty_issue_admin" string="Граммы, отпуск" width="140px"/>
+                                    <field name="amount_total" string="Сумма, ₽" width="120px"/>
+                                    <field name="state" string="Статус" width="140px"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Расходы">
+                            <field name="expense_ids" class="vallheim_spaced_list">
+                                <list editable="bottom">
+                                    <field name="document_date" string="Дата" width="120px"/>
+                                    <field name="category" string="Категория" width="140px"/>
+                                    <field name="description" string="Описание" width="280px"/>
+                                    <field name="amount" string="Сумма, ₽" width="120px"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Заметки">
+                            <field name="notes"/>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_vallheim_event_search" model="ir.ui.view">
+        <field name="name">vallheim.event.search</field>
+        <field name="model">vallheim.event</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="code"/>
+                <field name="city_id"/>
+                <field name="title_id"/>
+                <field name="venue_id"/>
+                <field name="recipient_id"/>
+                <filter name="active_ev" string="Идут" domain="[('status', '=', 'active')]"/>
+                <filter name="open_ev" string="Не закрыты" domain="[('status', '!=', 'closed')]"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_vallheim_event" model="ir.actions.act_window">
+        <field name="name">Мероприятия</field>
+        <field name="res_model">vallheim.event</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{}</field>
+    </record>
+
+    <record id="view_vallheim_settlement_form" model="ir.ui.view">
+        <field name="name">vallheim.settlement.form</field>
+        <field name="model">vallheim.settlement</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_recompute_lines" type="object" string="Пересчитать"
+                            invisible="status == 'finalized'" class="btn-secondary"/>
+                    <button name="action_finalize" type="object" string="Провести"
+                            invisible="status == 'finalized'" class="btn-primary"/>
+                    <field name="status" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <group>
+                        <field name="event_id" readonly="1"/>
+                        <field name="cash_total"/>
+                        <field name="turnover_basis"/>
+                        <field name="markup_plus"/>
+                        <field name="share_percent"/>
+                        <field name="goods_due"/>
+                        <field name="rent_in_due"/>
+                        <field name="director_due"/>
+                        <field name="total_payout"/>
+                        <field name="currency_id" invisible="1"/>
+                        <field name="notes"/>
+                    </group>
+                    <field name="line_ids">
+                        <list editable="bottom">
+                            <field name="employee_id"/>
+                            <field name="payout_amount"/>
+                            <field name="notes"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_vallheim_settlement_list" model="ir.ui.view">
+        <field name="name">vallheim.settlement.list</field>
+        <field name="model">vallheim.settlement</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="event_id"/>
+                <field name="turnover_basis"/>
+                <field name="director_due"/>
+                <field name="total_payout"/>
+                <field name="status"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_vallheim_settlement" model="ir.actions.act_window">
+        <field name="name">Расчёт с получателем</field>
+        <field name="res_model">vallheim.settlement</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <record id="view_company_form_vallheim" model="ir.ui.view">
+        <field name="name">res.company.form.vallheim</field>
+        <field name="model">res.company</field>
+        <field name="inherit_id" ref="base.view_company_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='currency_id']" position="after">
+                <field name="vallheim_region"/>
+                <field name="vallheim_director_id"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,297 @@
+import 'dart:typed_data';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../media/photo_capture.dart';
+import '../../media/photo_ingest.dart';
+import '../../utils/web_camera.dart';
+
+/// Активная камера в рамке; после съёмки — превью с кнопкой удаления.
+class GoodsInlineCameraBox extends StatefulWidget {
+  const GoodsInlineCameraBox({
+    super.key,
+    required this.photoBytes,
+    required this.onPhotoChanged,
+    this.showCaptureButton = true,
+    /// Заполнить родителя (без AspectRatio 4:3) — для нижней зоны отпуска.
+    this.fill = false,
+  });
+
+  final Uint8List? photoBytes;
+  final ValueChanged<Uint8List?> onPhotoChanged;
+  final bool showCaptureButton;
+  final bool fill;
+
+  @override
+  State<GoodsInlineCameraBox> createState() => GoodsInlineCameraBoxState();
+}
+
+class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
+  CameraController? _controller;
+  Future<void>? _initFuture;
+  bool _capturing = false;
+  bool _liveFailed = false;
+
+  bool get _useLiveCamera => useLiveCameraPreview && !_liveFailed;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.photoBytes == null && _useLiveCamera) {
+      _startCamera();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant GoodsInlineCameraBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.photoBytes == null && oldWidget.photoBytes != null && _useLiveCamera) {
+      _startCamera();
+    } else if (widget.photoBytes != null && _controller != null) {
+      _disposeCamera();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeCamera();
+    super.dispose();
+  }
+
+  Future<void> takePhoto() => _takePhoto();
+
+  Future<void> _startCamera() async {
+    await _disposeCamera();
+    try {
+      final cameras = await availableCameras();
+      if (cameras.isEmpty || !mounted) {
+        if (mounted) setState(() => _liveFailed = true);
+        return;
+      }
+      final selected = cameras.firstWhere(
+        (c) => c.lensDirection == CameraLensDirection.back,
+        orElse: () => cameras.first,
+      );
+      final controller = CameraController(
+        selected,
+        ResolutionPreset.medium,
+        enableAudio: false,
+      );
+      _controller = controller;
+      _initFuture = controller.initialize();
+      await _initFuture;
+      if (!mounted) return;
+      setState(() => _liveFailed = false);
+    } catch (_) {
+      await _disposeCamera();
+      if (mounted) setState(() => _liveFailed = true);
+    }
+  }
+
+  Future<void> _disposeCamera() async {
+    final c = _controller;
+    _controller = null;
+    _initFuture = null;
+    if (c != null) {
+      await c.dispose();
+    }
+  }
+
+  Future<void> _captureLive() async {
+    if (_capturing || _controller == null) return;
+    setState(() => _capturing = true);
+    try {
+      await _initFuture;
+      final image = await _controller!.takePicture();
+      final bytes = await XFile(image.path).readAsBytes();
+      if (bytes.isEmpty) return;
+      final prepared = await PhotoIngestService().prepareForUpload(
+        bytes: bytes,
+        originalFileName: 'goods_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      );
+      await _disposeCamera();
+      if (mounted) widget.onPhotoChanged(prepared.bytes);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось сделать фото')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _capturing = false);
+    }
+  }
+
+  Future<void> _captureFallback() async {
+    if (!mounted || _capturing) return;
+    setState(() => _capturing = true);
+    try {
+      final photo = await PhotoCapture.pick(context);
+      if (photo != null && mounted) widget.onPhotoChanged(photo.bytes);
+    } finally {
+      if (mounted) setState(() => _capturing = false);
+    }
+  }
+
+  Future<void> _takePhoto() async {
+    if (_capturing) return;
+    if (_useLiveCamera && _controller != null) {
+      await _captureLive();
+    } else {
+      await _captureFallback();
+    }
+  }
+
+  Widget _frame({required Widget child}) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(11),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _photoContent() {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.memory(widget.photoBytes!, fit: BoxFit.cover),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: Material(
+            color: Colors.black54,
+            shape: const CircleBorder(),
+            child: IconButton(
+              tooltip: 'Удалить фото',
+              icon: const Icon(Icons.close, color: Colors.white),
+              onPressed: () => widget.onPhotoChanged(null),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _liveContent(ColorScheme scheme) {
+    if (!_useLiveCamera || _controller == null) {
+      return _previewPlaceholder(scheme);
+    }
+    return FutureBuilder<void>(
+      future: _initFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return _previewPlaceholder(scheme);
+        }
+        return CameraPreview(_controller!);
+      },
+    );
+  }
+
+  Widget _previewPlaceholder(ColorScheme scheme) {
+    final insecureWeb = kIsWeb && !webLiveCameraSupported();
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _capturing ? null : _takePhoto,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.photo_camera_outlined,
+                  size: 56,
+                  color: scheme.primary,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _capturing
+                      ? 'Открытие…'
+                      : (_useLiveCamera
+                          ? 'Наведите камеру и нажмите «Сделать фото»'
+                          : 'Нажмите, чтобы сделать фото'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: scheme.onSurface,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  insecureWeb
+                      ? 'Живая камера: откройте https://<IP>:8443/app/ (разрешите сертификат)'
+                      : 'Камера или файл с планшета',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    if (widget.fill) {
+      final child = widget.photoBytes != null
+          ? _photoContent()
+          : _liveContent(scheme);
+      return _frame(child: child);
+    }
+
+    if (widget.photoBytes != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AspectRatio(
+            aspectRatio: 4 / 3,
+            child: _frame(child: _photoContent()),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.showCaptureButton)
+          FilledButton.icon(
+            onPressed: _capturing ? null : _takePhoto,
+            icon: _capturing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.camera_alt),
+            label: Text(_capturing ? 'Съёмка…' : 'Сделать фото'),
+          ),
+        if (widget.showCaptureButton) const SizedBox(height: 8),
+        AspectRatio(
+          aspectRatio: 4 / 3,
+          child: _frame(child: _liveContent(scheme)),
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_vallheim_root"
+              name="Vallheim"
+              web_icon="stock,static/description/icon.png"
+              sequence="40"/>
+
+    <menuitem id="menu_vallheim_event"
+              name="Мероприятия"
+              parent="menu_vallheim_root"
+              action="action_vallheim_event"
+              sequence="10"/>
+
+    <menuitem id="menu_vallheim_organizer"
+              name="Организаторы"
+              parent="menu_vallheim_root"
+              action="action_vallheim_organizer"
+              sequence="12"/>
+
+    <menuitem id="menu_vallheim_event_title"
+              name="Названия мероприятий"
+              parent="menu_vallheim_root"
+              action="action_vallheim_event_title"
+              sequence="13"/>
+
+    <menuitem id="menu_vallheim_issue"
+              name="Выдача и приёмка"
+              parent="menu_vallheim_root"
+              action="action_vallheim_issue"
+              sequence="15"/>
+
+    <!-- Inactive stub so upgrades that still reference this XML id do not break. -->
+    <record id="menu_vallheim_return" model="ir.ui.menu">
+        <field name="name">Возврат (архив)</field>
+        <field name="parent_id" ref="menu_vallheim_root"/>
+        <field name="sequence">16</field>
+        <field name="active" eval="False"/>
+    </record>
+
+    <menuitem id="menu_vallheim_venue"
+              name="Площадки"
+              parent="menu_vallheim_root"
+              action="action_vallheim_venue"
+              sequence="20"/>
+
+    <menuitem id="menu_vallheim_city"
+              name="Города"
+              parent="menu_vallheim_root"
+              action="action_vallheim_city"
+              sequence="30"/>
+
+    <menuitem id="menu_vallheim_settlement"
+              name="Расчёты"
+              parent="menu_vallheim_root"
+              action="action_vallheim_settlement"
+              sequence="40"/>
+</odoo>

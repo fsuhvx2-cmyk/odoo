@@ -1,0 +1,7 @@
+Данные Postgres и filestore Odoo лежат вне репозитория (большие):
+
+  Postgres:  ~/.local/share/odoo-pg/data
+  Filestore: ~/.local/share/Odoo
+  Логи:      ~/.local/share/odoo-pg/log
+
+Конфиг: ./odoo.conf (симлинк ~/.odoorc → сюда)

@@ -1,0 +1,67 @@
+# Talaria stack: Postgres + Odoo 18 + HTTPS :8443 (live camera on LAN)
+# Run from this directory: docker compose up -d
+name: talaria
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-odoo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-odoo}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+    volumes:
+      - odoo-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-odoo}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  odoo:
+    image: odoo:18
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-8069}:8069"
+    environment:
+      HOST: db
+      USER: ${POSTGRES_USER:-odoo}
+      PASSWORD: ${POSTGRES_PASSWORD:-odoo}
+    volumes:
+      - odoo-web-data:/var/lib/odoo
+      - ./odoo.conf:/etc/odoo/odoo.conf:ro
+      - ../addons/vallheim:/mnt/extra-addons/vallheim:ro
+      - ../mobile/dist:/mnt/releases:ro
+    restart: unless-stopped
+
+  https:
+    image: python:3.12-slim
+    depends_on:
+      - odoo
+    ports:
+      - "${HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ../https_proxy.py:/app/https_proxy.py:ro
+      - ../certs:/certs:ro
+    command:
+      - python
+      - /app/https_proxy.py
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8443"
+      - --upstream-host
+      - odoo
+      - --upstream-port
+      - "8069"
+      - --cert
+      - /certs/cert.pem
+      - --key
+      - /certs/key.pem
+    restart: unless-stopped
+
+volumes:
+  odoo-db-data:
+  odoo-web-data:

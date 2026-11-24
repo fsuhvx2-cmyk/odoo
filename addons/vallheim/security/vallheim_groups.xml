@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="module_category_vallheim" model="ir.module.category">
+        <field name="name">Vallheim</field>
+        <field name="description">Мероприятия филиала</field>
+        <field name="sequence">40</field>
+    </record>
+
+    <record id="group_seller" model="res.groups">
+        <field name="name">Продавец</field>
+        <field name="category_id" ref="module_category_vallheim"/>
+        <field name="comment">Закрытие дня, просмотр мероприятий. Роль под Android.</field>
+    </record>
+
+    <record id="group_warehouse" model="res.groups">
+        <field name="name">Склад</field>
+        <field name="category_id" ref="module_category_vallheim"/>
+        <field name="implied_ids" eval="[(4, ref('stock.group_stock_user'))]"/>
+        <field name="comment">Приёмка, отгрузка, возврат, остатки.</field>
+    </record>
+
+    <record id="group_admin" model="res.groups">
+        <field name="name">Директор / админ</field>
+        <field name="category_id" ref="module_category_vallheim"/>
+        <field name="implied_ids" eval="[(4, ref('group_seller')), (4, ref('group_warehouse'))]"/>
+        <field name="comment">Мероприятия, расчёт, P&amp;L, справочники.</field>
+    </record>
+</odoo>

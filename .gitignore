@@ -1,0 +1,10 @@
+**/build/
+**/.dart_tool/
+**/node_modules/
+mobile/vallheim_app/.flutter-plugins-dependencies
+mobile/vallheim_app/.packages
+*.apk
+snapshots/**/mobile-dist-web/
+docker/dist/
+windows/dist/
+*.dump

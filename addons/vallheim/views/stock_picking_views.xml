@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Скрыть колонку Спрос (Demand), оставить Количество -->
+    <record id="view_picking_form_hide_demand" model="ir.ui.view">
+        <field name="name">stock.picking.form.hide.demand</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='move_ids_without_package']/list/field[@name='product_uom_qty']" position="attributes">
+                <attribute name="column_invisible">1</attribute>
+            </xpath>
+            <xpath expr="//field[@name='move_ids_without_package']/list/field[@name='quantity']" position="attributes">
+                <attribute name="string">Количество</attribute>
+                <attribute name="column_invisible">0</attribute>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- На overview склада не показывать отключённые outgoing (через active=False в data) -->
+</odoo>

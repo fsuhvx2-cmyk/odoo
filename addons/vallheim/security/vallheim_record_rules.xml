@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Admin / warehouse: все мероприятия компании. Seller inherits admin via OR. -->
+    <record id="rule_event_admin" model="ir.rule">
+        <field name="name">Vallheim event: admin all</field>
+        <field name="model_id" ref="model_vallheim_event"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_admin'))]"/>
+    </record>
+
+    <record id="rule_event_warehouse" model="ir.rule">
+        <field name="name">Vallheim event: warehouse company</field>
+        <field name="model_id" ref="model_vallheim_event"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_warehouse'))]"/>
+    </record>
+
+    <record id="rule_event_seller" model="ir.rule">
+        <field name="name">Vallheim event: seller assigned</field>
+        <field name="model_id" ref="model_vallheim_event"/>
+        <field name="domain_force">['|',
+            ('recipient_id.user_id', '=', user.id),
+            ('employee_ids.user_id', 'in', [user.id]),
+        ]</field>
+        <field name="groups" eval="[(4, ref('group_seller'))]"/>
+    </record>
+
+    <record id="rule_issue_admin" model="ir.rule">
+        <field name="name">Vallheim issue: admin all</field>
+        <field name="model_id" ref="model_vallheim_issue"/>
+        <field name="domain_force">[('event_id.company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_admin'))]"/>
+    </record>
+
+    <record id="rule_issue_warehouse" model="ir.rule">
+        <field name="name">Vallheim issue: warehouse company</field>
+        <field name="model_id" ref="model_vallheim_issue"/>
+        <field name="domain_force">[('event_id.company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_warehouse'))]"/>
+    </record>
+
+    <record id="rule_issue_seller" model="ir.rule">
+        <field name="name">Vallheim issue: seller assigned</field>
+        <field name="model_id" ref="model_vallheim_issue"/>
+        <field name="domain_force">['|',
+            ('event_id.recipient_id.user_id', '=', user.id),
+            ('event_id.employee_ids.user_id', 'in', [user.id]),
+        ]</field>
+        <field name="groups" eval="[(4, ref('group_seller'))]"/>
+    </record>
+</odoo>

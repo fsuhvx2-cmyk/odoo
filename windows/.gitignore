@@ -1,0 +1,7 @@
+dist/
+control/build/
+control/dist/
+control/*.spec
+control/TalariaControl.exe
+control/__pycache__/
+**/__pycache__/
