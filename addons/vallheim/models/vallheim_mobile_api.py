@@ -41,6 +41,14 @@ class VallheimMobileApi(models.AbstractModel):
             or user.has_group("base.group_system")
         )
 
+    def _assert_director(self):
+        user = self.env.user
+        if not (
+            user.has_group("vallheim.group_admin")
+            or user.has_group("base.group_system")
+        ):
+            raise AccessError("Только директор.")
+
     def _is_issue_recipient(self, issue):
         if self._is_admin_or_wh():
             return True
@@ -141,7 +149,7 @@ class VallheimMobileApi(models.AbstractModel):
             "state": issue.state,
             "active_phase": active_phase,
             "event_id": event.id,
-            "event_name": event.name,
+            "event_name": event.event_label(),
             "event_status": event.status,
             "employee_id": issue.employee_id.id,
             "employee_name": issue.employee_id.name,
@@ -199,7 +207,7 @@ class VallheimMobileApi(models.AbstractModel):
             "active_phase": active_phase,
             "phase_label": phase_label,
             "event_id": event.id,
-            "event_name": event.name,
+            "event_name": event.event_label(),
             "event_status": event.status,
             "employee_id": issue.employee_id.id,
             "employee_name": issue.employee_id.name,
@@ -213,7 +221,7 @@ class VallheimMobileApi(models.AbstractModel):
         return {
             "id": settlement.id,
             "event_id": settlement.event_id.id,
-            "event_name": settlement.event_id.name,
+            "event_name": settlement.event_id.event_label(),
             "status": settlement.status,
             "total_payout": settlement.total_payout or 0.0,
             "director_due": settlement.director_due or 0.0,
@@ -420,6 +428,7 @@ class VallheimMobileApi(models.AbstractModel):
     @api.model
     def event_set_turnover(self, event_id, amount_cash=0, amount_card=0, amount_transfer=0, notes=""):
         event = self._event(event_id, "write")
+        event.assert_can_edit_cash()
         event.write(
             {
                 "amount_cash": amount_cash,
@@ -955,3 +964,289 @@ class VallheimMobileApi(models.AbstractModel):
             raise UserError("Укажите площадку.")
         event = self.env["vallheim.event"].create(vals)
         return self.event_get(event.id)
+
+    def _admin_product_dump(self, product):
+        return {
+            "id": product.id,
+            "name": product.name or "",
+            "code": product.default_code or "",
+            "price": product.lst_price or 0.0,
+        }
+
+    def _gram_uom(self):
+        Uom = self.env["uom.uom"].sudo()
+        gram = (
+            Uom.search([("name", "in", ["g", "г", "gram", "Gram"])], limit=1)
+            or Uom.search([("name", "ilike", "gram")], limit=1)
+            or Uom.search([("name", "ilike", "г")], limit=1)
+        )
+        if not gram:
+            raise UserError("Нет единицы измерения «грамм».")
+        return gram
+
+    def _next_product_code(self):
+        products = self.env["product.product"].sudo().with_context(active_test=False).search(
+            [("default_code", "=like", "VH-%")]
+        )
+        best = 0
+        for product in products:
+            tail = (product.default_code or "")[3:]
+            if tail.isdigit():
+                best = max(best, int(tail))
+        return f"VH-{best + 1:03d}"
+
+    def _parse_price(self, raw):
+        if isinstance(raw, (int, float)):
+            price = float(raw)
+        else:
+            text = str(raw or "").strip().replace(" ", "").replace(",", ".")
+            if not text:
+                raise UserError("Укажите цену за грамм.")
+            try:
+                price = float(text)
+            except ValueError as exc:
+                raise UserError("Цена должна быть числом.") from exc
+        if price < 0:
+            raise UserError("Цена не может быть отрицательной.")
+        return price
+
+    @api.model
+    def admin_product_list(self, search=None, limit=200):
+        self._assert_director()
+        domain = [("sale_ok", "=", True)]
+        if search and str(search).strip():
+            q = str(search).strip()
+            domain = ["|", ("name", "ilike", q), ("default_code", "ilike", q)] + domain
+        products = self.env["product.product"].search(domain, limit=int(limit or 200), order="default_code, name, id")
+        return [self._admin_product_dump(p) for p in products]
+
+    @api.model
+    def admin_product_create(self, values):
+        self._assert_director()
+        if not isinstance(values, dict):
+            raise UserError("Неверный формат данных.")
+        name = (values.get("name") or "").strip()
+        if not name:
+            raise UserError("Укажите наименование.")
+        price = self._parse_price(values.get("price"))
+        gram = self._gram_uom()
+        Product = self.env["product.product"].sudo().with_company(self.env.company)
+        product = Product.create(
+            {
+                "name": name,
+                "default_code": self._next_product_code(),
+                "type": "consu",
+                "is_storable": True,
+                "uom_id": gram.id,
+                "uom_po_id": gram.id,
+                "list_price": price,
+                "standard_price": price,
+                "sale_ok": True,
+                "purchase_ok": True,
+                "tracking": "none",
+            }
+        )
+        return self._admin_product_dump(product)
+
+    _PROFILE_ROLES = {
+        "seller": ("vallheim.group_seller", "Сотрудник"),
+        "warehouse": ("vallheim.group_warehouse", "Склад"),
+        "admin": ("vallheim.group_admin", "Директор"),
+    }
+
+    def _profile_role(self, user):
+        if user.has_group("vallheim.group_admin") or user.has_group("base.group_system"):
+            return "admin"
+        if user.has_group("vallheim.group_warehouse"):
+            return "warehouse"
+        if user.has_group("vallheim.group_seller"):
+            return "seller"
+        return None
+
+    def _profile_dump(self, user):
+        role = self._profile_role(user)
+        return {
+            "id": user.id,
+            "name": user.name,
+            "login": user.login,
+            "role": role,
+            "role_label": self._PROFILE_ROLES.get(role, ("", ""))[1] if role else "",
+        }
+
+    @api.model
+    def admin_profile_list(self, search=None, limit=80):
+        self._assert_director()
+        domain = [("share", "=", False), ("active", "=", True)]
+        if search and str(search).strip():
+            q = str(search).strip()
+            domain += ["|", ("name", "ilike", q), ("login", "ilike", q)]
+        users = self.env["res.users"].search(domain, limit=200, order="name, id")
+        rows = []
+        for user in users:
+            if user.login in ("__system__", "public", "default"):
+                continue
+            if not self._profile_role(user):
+                continue
+            rows.append(self._profile_dump(user))
+            if len(rows) >= int(limit or 80):
+                break
+        return rows
+
+    @api.model
+    def admin_profile_create(self, values):
+        self._assert_director()
+        if not isinstance(values, dict):
+            raise UserError("Неверный формат данных.")
+        name = (values.get("name") or "").strip()
+        login = (values.get("login") or "").strip()
+        password = values.get("password") or ""
+        role = (values.get("role") or "seller").strip()
+        if not name:
+            raise UserError("Укажите имя.")
+        if not login or any(ch.isspace() for ch in login):
+            raise UserError("Логин — без пробелов.")
+        if role not in self._PROFILE_ROLES:
+            raise UserError("Роль: сотрудник, склад или директор.")
+        if not isinstance(password, str) or len(password) < 4:
+            raise UserError("Пароль — не короче 4 символов.")
+        Users = self.env["res.users"].sudo().with_context(
+            no_reset_password=True,
+            tracking_disable=True,
+        )
+        if Users.with_context(active_test=False).search([("login", "=", login)], limit=1):
+            raise UserError("Такой логин уже есть.")
+        company = self.env.company
+        g_user = self.env.ref("base.group_user")
+        g_role = self.env.ref(self._PROFILE_ROLES[role][0])
+        user = Users.create(
+            {
+                "name": name,
+                "login": login,
+                "password": password,
+                "company_id": company.id,
+                "company_ids": [Command.set([company.id])],
+                "groups_id": [Command.set([g_user.id, g_role.id])],
+            }
+        )
+        Emp = self.env["hr.employee"].sudo().with_context(tracking_disable=True)
+        emp = Emp.search([("user_id", "=", user.id)], limit=1) or Emp.search(
+            [("name", "=", name), ("user_id", "=", False), ("company_id", "=", company.id)],
+            limit=1,
+        )
+        if emp:
+            emp.write({"name": name, "user_id": user.id, "company_id": company.id})
+        else:
+            Emp.create({"name": name, "user_id": user.id, "company_id": company.id})
+        return self._profile_dump(user)
+
+    # name, login, password, role. Загружается при установке/обновлении модуля.
+    _SEED_PROFILES = (
+        ("Юлия Директор", "yulia", "yulika", "admin"),
+        ("Тимур Сотрудник", "timur", "timurk", "seller"),
+        ("Вадим Сотрудник", "vadim", "vadimk", "seller"),
+        ("Настя Сотрудник", "nastya", "nastyk", "seller"),
+        ("Арсений Индеец Сотрудник", "arseniy", "arsenj", "seller"),
+    )
+    _SEED_PRODUCTS = (
+        ("Классика", 3.2),
+        ("Трюфель", 3.6),
+        ("Классика Прем", 5.5),
+        ("Клубинка субл", 4.5),
+        ("Вяленка Класс", 4.0),
+        ("Вяленка Прем", 5.0),
+        ("Мармелад 2.7", 2.7),
+        ("Мармелад 1.65", 1.65),
+        ("шанс", 0.55),
+        ("шанс молочная", 0.65),
+        ("шанс зебра", 0.65),
+        ("шанс с кунж", 0.65),
+        ("шанс с маком", 0.65),
+        ("шанс шок с гр", 0.85),
+        ("шанс шок", 0.65),
+        ("класс с сем", 0.65),
+        ("лен", 1.2),
+        ("шанс арахис", 1.2),
+        ("шанс мрамор", 1.2),
+        ("тахин", 1.35),
+        ("3 ореха", 2.3),
+        ("тыква", 1.75),
+        ("ирис", 1.0),
+        ("джезерье", 1.65),
+        ("щербет", 1.3),
+        ("чай", 1.0),
+        ("дражже", 1.0),
+        ("зефир", 0.6),
+        ("рахат лукум", 3.0),
+        ("чуча", 1.65),
+        ("коз тыква", 2.3),
+        ("коз кунжут", 1.4),
+        ("коз семечки", 1.15),
+        ("леденец", 250.0),
+        ("крафт", 7.0),
+        ("майки", 4.0),
+    )
+
+    @api.model
+    def seed_master_data(self):
+        """Профили и номенклатура. Только при обновлении модуля, без дублей."""
+        if not self.env.su:
+            raise AccessError("Справочники загружаются при обновлении модуля.")
+        company = self.env.company
+        Users = self.env["res.users"].sudo().with_context(
+            no_reset_password=True,
+            tracking_disable=True,
+            active_test=False,
+        )
+        Emp = self.env["hr.employee"].sudo().with_context(tracking_disable=True)
+        g_user = self.env.ref("base.group_user")
+        created_users = 0
+        for name, login, password, role in self._SEED_PROFILES:
+            user = Users.search([("login", "=", login)], limit=1)
+            if not user:
+                g_role = self.env.ref(self._PROFILE_ROLES[role][0])
+                user = Users.create(
+                    {
+                        "name": name,
+                        "login": login,
+                        "password": password,
+                        "company_id": company.id,
+                        "company_ids": [Command.set([company.id])],
+                        "groups_id": [Command.set([g_user.id, g_role.id])],
+                    }
+                )
+                created_users += 1
+            emp = Emp.search([("user_id", "=", user.id)], limit=1) or Emp.search(
+                [("name", "=", name), ("user_id", "=", False), ("company_id", "=", company.id)],
+                limit=1,
+            )
+            if emp:
+                if emp.user_id != user or emp.company_id != company:
+                    emp.write({"name": name, "user_id": user.id, "company_id": company.id})
+            else:
+                Emp.create({"name": name, "user_id": user.id, "company_id": company.id})
+
+        gram = self.env.ref("uom.product_uom_gram", raise_if_not_found=False) or self._gram_uom()
+        Product = self.env["product.product"].sudo().with_company(company).with_context(active_test=False)
+        created_products = 0
+        for index, (name, price) in enumerate(self._SEED_PRODUCTS, start=1):
+            code = f"VH-{index:03d}"
+            if Product.search([("default_code", "=", code)], limit=1):
+                continue
+            Product.create(
+                {
+                    "name": name,
+                    "default_code": code,
+                    "type": "consu",
+                    "is_storable": True,
+                    "uom_id": gram.id,
+                    "uom_po_id": gram.id,
+                    "list_price": price,
+                    "standard_price": price,
+                    "sale_ok": True,
+                    "purchase_ok": True,
+                    "tracking": "none",
+                    "active": True,
+                }
+            )
+            created_products += 1
+        return {"users": created_users, "products": created_products}

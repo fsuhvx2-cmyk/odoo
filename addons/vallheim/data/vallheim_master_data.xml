@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <function model="vallheim.mobile.api" name="seed_master_data"/>
+</odoo>

@@ -16,16 +16,6 @@ String defaultServerUrl() {
   return 'http://127.0.0.1:8069';
 }
 
-String serverUrlHint() {
-  if (kIsWeb) {
-    return 'Тот же хост, что в адресной строке (для камеры — https://…:8443)';
-  }
-  if (defaultTargetPlatform == TargetPlatform.android) {
-    return 'Эмулятор: http://10.0.2.2:8069 · планшет: http://<IP-ПК>:8069';
-  }
-  return 'ПК: http://127.0.0.1:8069 · планшет: http://<IP-ПК>:8069';
-}
-
 /// Нормализация сохранённого URL (эмулятор, старый порт 8000).
 String normalizeStoredServerUrl(String url) {
   var normalized = url;

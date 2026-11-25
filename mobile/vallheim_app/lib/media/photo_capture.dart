@@ -66,11 +66,15 @@ class DocumentPhotoCapture {
       if (inApp != null) return inApp;
     }
 
+    // Web: без ImagePicker — он поднимает системный chooser «камера/галерея».
+    if (kIsWeb) return null;
+
     XFile? photo;
     try {
       photo = await ImagePicker().pickImage(
         source: ImageSource.camera,
         imageQuality: 85,
+        preferredCameraDevice: CameraDevice.rear,
       );
     } catch (_) {
       return null;

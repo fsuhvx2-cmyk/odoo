@@ -14,6 +14,20 @@ class VallheimEvent(models.Model):
 
     name = fields.Char(string="Название", required=True, tracking=True)
     code = fields.Char(string="Номер", copy=False, readonly=True, default="/")
+
+    @api.depends("name", "code")
+    def _compute_display_name(self):
+        for rec in self:
+            rec.display_name = rec.event_label()
+
+    def event_label(self):
+        """Название и номер, чтобы одинаковые названия не сливались."""
+        self.ensure_one()
+        name = (self.name or "").strip()
+        code = (self.code or "").strip()
+        if code and code != "/":
+            return f"{name} {code}".strip() if name else code
+        return name
     company_id = fields.Many2one(
         "res.company",
         required=True,
@@ -263,6 +277,9 @@ class VallheimEvent(models.Model):
              WHERE trade_kind IS NULL
             """
         )
+        missing = self.with_context(active_test=False).search([("code", "in", [False, "/"])])
+        for rec in missing:
+            rec.code = self.env["ir.sequence"].next_by_code("vallheim.event") or "/"
         if _table_exists("vallheim_event_employee_rel"):
             cr.execute(
                 """
@@ -394,9 +411,48 @@ class VallheimEvent(models.Model):
             "notes",
         }
     )
+    _CASH_WRITE_FIELDS = frozenset({"amount_cash", "amount_card", "amount_transfer"})
+
+    def _is_recipient_user(self, user=None):
+        """Кассу вносит только получатель мероприятия."""
+        self.ensure_one()
+        user = user or self.env.user
+        emp = self.env["hr.employee"].search([("user_id", "=", user.id)], limit=1)
+        if not emp or not self.recipient_id:
+            return False
+        return emp == self.recipient_id
+
+    def cash_edit_blocked_reason(self, user=None):
+        """Почему кассу нельзя менять, или False если можно.
+
+        Можно: получатель, пока идёт выезд / приёмка.
+        Нельзя: не получатель; после завершения приёмки; после перехода к расчёту.
+        """
+        self.ensure_one()
+        user = user or self.env.user
+        if self.status not in ("active", "closed"):
+            return "Кассу можно вносить, когда мероприятие идёт или закрыто."
+        if not self._is_recipient_user(user):
+            return "Кассу вносит только получатель товара."
+        issues = self.issue_ids.filtered(lambda i: i.doc_kind == "issue")
+        if any(i.state == "returned" for i in issues):
+            return "После приёмки товара кассу менять нельзя."
+        Settlement = self.env["vallheim.settlement"]
+        if Settlement.search_count([("event_id", "=", self.id)]):
+            return "После перехода к расчёту кассу менять нельзя."
+        return False
+
+    def assert_can_edit_cash(self, user=None):
+        for rec in self:
+            reason = rec.cash_edit_blocked_reason(user=user)
+            if reason:
+                raise UserError(reason)
 
     def write(self, vals):
         user = self.env.user
+        if self._CASH_WRITE_FIELDS & set(vals):
+            self.assert_can_edit_cash(user)
+
         seller_only = user.has_group("vallheim.group_seller") and not (
             user.has_group("vallheim.group_admin")
             or user.has_group("vallheim.group_warehouse")
@@ -772,7 +828,7 @@ class VallheimEvent(models.Model):
         self._compute_pl()
         return {
             "event_id": self.id,
-            "event_name": self.name,
+            "event_name": self.event_label(),
             "revenue": self.cash_total,
             "amount_cash": self.amount_cash or 0.0,
             "amount_card": self.amount_card or 0.0,
@@ -822,6 +878,7 @@ class VallheimEvent(models.Model):
             "id": self.id,
             "code": self.code,
             "name": self.name,
+            "label": self.event_label(),
             "status": self.status,
             "application_status": self.application_status,
             "date_from": str(self.date_from) if self.date_from else None,
@@ -860,6 +917,8 @@ class VallheimEvent(models.Model):
             "tasting_value": self.tasting_value,
             "profit": self.profit,
             "return_expected": self.return_expected,
+            "can_edit_cash": not bool(self.cash_edit_blocked_reason()),
+            "cash_edit_blocked_reason": self.cash_edit_blocked_reason() or None,
         }
         if with_lines:
             data["shipment_plan"] = [l.api_dump() for l in self.shipment_plan_ids]

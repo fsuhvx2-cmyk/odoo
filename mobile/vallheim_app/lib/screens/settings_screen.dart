@@ -44,8 +44,8 @@ class SettingsScreen extends StatelessWidget {
         const Divider(),
         ListTile(
           leading: const Icon(Icons.settings_ethernet_rounded),
-          title: const Text('Сервер'),
-          subtitle: Text('URL, база, логин'),
+          title: const Text('Логин'),
+          subtitle: Text(profile.user['login']?.toString() ?? 'Сменить логин'),
           onTap: () => _openConnection(context),
         ),
         ListTile(

@@ -423,36 +423,25 @@ class VallheimIssue(models.Model):
             rec.state = "return_draft"
 
     def action_fill_from_event_stock(self):
+        """Черновик приёмки — по строкам отпуска (не сумма по товару из quant)."""
         for rec in self:
             if rec.state not in ("done", "return_draft"):
                 raise UserError("Остатки площадки подтягиваются в приёмку.")
-            location = rec.event_id.location_id
-            if not location:
-                raise UserError("У мероприятия нет локации на площадке.")
-            quants = self.env["stock.quant"].search(
-                [("location_id", "=", location.id), ("quantity", ">", 0)]
-            )
+            if not rec.issue_admin_line_ids:
+                raise UserError("Нет строк отпуска — нечего подтягивать в приёмку.")
             rec.return_admin_line_ids.unlink()
-            prices = rec._issued_price_map()
-            commands = []
-            for quant in quants:
-                commands.append(
-                    Command.create(
-                        {
-                            "phase": "return",
-                            "product_id": quant.product_id.id,
-                            "qty": quant.quantity,
-                            "unit_price": (
-                                prices.get(quant.product_id.id, (quant.product_id.lst_price, 0.0))[0]
-                                or quant.product_id.lst_price
-                            ),
-                            "cost_price": (
-                                prices.get(quant.product_id.id, (0.0, quant.product_id.standard_price))[1]
-                                or quant.product_id.standard_price
-                            ),
-                        }
-                    )
+            commands = [
+                Command.create(
+                    {
+                        "phase": "return",
+                        "product_id": line.product_id.id,
+                        "qty": line.qty,
+                        "unit_price": line.unit_price or line.product_id.lst_price,
+                        "cost_price": line.cost_price or line.product_id.standard_price,
+                    }
                 )
+                for line in rec.issue_admin_line_ids
+            ]
             rec.return_admin_line_ids = commands
 
     def _assert_emp_photos(self, lines, label):
@@ -683,13 +672,15 @@ class VallheimIssue(models.Model):
         moves = [
             Command.create(
                 {
-                    "name": line.product_id.display_name,
+                    "name": f"{line.product_id.display_name} · {line.qty:g} г",
                     "product_id": line.product_id.id,
                     "product_uom_qty": line.qty,
                     "product_uom": line.product_id.uom_id.id,
                     "location_id": src,
                     "location_dest_id": dest,
                     "quantity": line.qty,
+                    "description_picking": f"vallheim-line:{line.id}",
+                    "vallheim_issue_line_id": line.id,
                 }
             )
             for line in lines
@@ -707,7 +698,11 @@ class VallheimIssue(models.Model):
                 "move_ids": moves,
             }
         )
-        picking.action_confirm()
+        # merge=False: одинаковый товар с разным весом остаётся отдельными move.
+        picking.move_ids.filtered(lambda m: m.state == "draft")._action_confirm(merge=False)
+        picking.move_ids.filtered(
+            lambda m: m.state not in ("draft", "cancel", "done")
+        )._trigger_scheduler()
         picking.action_assign()
         for move in picking.move_ids:
             move.quantity = move.product_uom_qty

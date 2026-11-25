@@ -120,7 +120,7 @@ class VallheimSettlement(models.Model):
                 )
         return {
             "event_id": event.id,
-            "event_name": event.name,
+            "event_name": event.event_label(),
             "turnover_basis": turnover,
             "cash_total": cash,
             "markup_plus": event.markup_plus or 0.0,

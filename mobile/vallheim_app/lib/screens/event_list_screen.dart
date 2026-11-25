@@ -202,11 +202,12 @@ class _EventListScreenState extends State<EventListScreen> {
   }
 
   Widget _headerHint() {
+    if (!_isWarehouseView && widget.profile.isStaff) {
+      return const SizedBox.shrink();
+    }
     final text = _isWarehouseView
         ? 'Все мероприятия филиала — действия в карточке выезда'
-        : widget.profile.isStaff
-            ? 'Мои выезды — касса и отпуск в карточке'
-            : 'Мои мероприятия — откройте карточку для работы';
+        : 'Мои мероприятия — откройте карточку для работы';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: Text(
@@ -291,7 +292,7 @@ class _EventListScreenState extends State<EventListScreen> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '${e['name']}',
+                                      eventLabel(e),
                                       style: Theme.of(context)
                                           .textTheme
                                           .titleMedium

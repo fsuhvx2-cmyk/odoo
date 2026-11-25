@@ -35,7 +35,7 @@ Future<Map<String, dynamic>?> showEventPickSheet(
                   final e = events[i];
                   final status = '${e['status']}';
                   return ListTile(
-                    title: Text('${e['name']}'),
+                    title: Text(eventLabel(e)),
                     subtitle: Text(
                       [
                         e['venue_name'],

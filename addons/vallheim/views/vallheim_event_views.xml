@@ -136,9 +136,9 @@
                         </group>
                     </group>
                     <group string="Касса" col="4">
-                        <field name="amount_cash" readonly="status not in ('active', 'closed')"/>
-                        <field name="amount_card" readonly="status not in ('active', 'closed')"/>
-                        <field name="amount_transfer" readonly="status not in ('active', 'closed')"/>
+                        <field name="amount_cash"/>
+                        <field name="amount_card"/>
+                        <field name="amount_transfer"/>
                         <field name="cash_total"/>
                     </group>
                     <group string="Коммерция">

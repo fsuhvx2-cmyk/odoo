@@ -102,6 +102,15 @@ class VallheimDrawer extends StatelessWidget {
           selected: selected == VallheimDestination.settlements,
           onTap: () => onSelect(VallheimDestination.settlements),
         ),
+      if (profile.showAdmin)
+        _DrawerNavTile(
+          icon: Icons.admin_panel_settings_outlined,
+          title: 'Админ',
+          subtitle: compact ? null : 'Номенклатура и профили',
+          compact: compact,
+          selected: selected == VallheimDestination.admin,
+          onTap: () => onSelect(VallheimDestination.admin),
+        ),
     ];
 
     return Drawer(

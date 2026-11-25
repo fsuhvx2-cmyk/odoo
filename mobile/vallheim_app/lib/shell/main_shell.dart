@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api/odoo_client.dart';
 import '../models/app_profile.dart';
+import '../screens/admin_screen.dart';
 import '../screens/event_list_screen.dart';
 import '../screens/employee_list_screen.dart';
 import '../screens/home_screen.dart';
@@ -97,6 +98,10 @@ class _MainShellState extends State<MainShell> {
               embedded: true,
             ),
           VallheimDestination.settlements => SettlementListScreen(
+              api: widget.api,
+              embedded: true,
+            ),
+          VallheimDestination.admin => AdminScreen(
               api: widget.api,
               embedded: true,
             ),

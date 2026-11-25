@@ -2,11 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_branding.dart';
 import '../../api/odoo_client.dart';
-import '../../utils/default_server_url.dart';
 import '../../layout/screen_layout.dart';
 import '../../services/session_service.dart';
 import '../../widgets/common/fade_slide_in.dart';
-import 'settings/connection_settings_sheet.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.onLoggedIn});
@@ -19,8 +17,6 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _session = SessionService();
   final password = TextEditingController();
-  late TextEditingController url;
-  late TextEditingController db;
   late TextEditingController login;
   bool busy = false;
   String? error;
@@ -28,49 +24,21 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    url = TextEditingController();
-    db = TextEditingController();
     login = TextEditingController();
     _prefill();
   }
 
   Future<void> _prefill() async {
     final saved = await _session.readConnection();
-    setState(() {
-      url.text = saved.baseUrl;
-      db.text = saved.db;
-      login.text = saved.login;
-    });
+    if (!mounted) return;
+    setState(() => login.text = saved.login);
   }
 
   @override
   void dispose() {
-    url.dispose();
-    db.dispose();
     login.dispose();
     password.dispose();
     super.dispose();
-  }
-
-  Future<void> _openSettings() async {
-    final changed = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => ConnectionSettingsSheet(
-        initialUrl: url.text,
-        initialDb: db.text,
-        initialLogin: login.text,
-      ),
-    );
-    if (changed == true) {
-      final saved = await _session.readConnection();
-      setState(() {
-        url.text = saved.baseUrl;
-        db.text = saved.db;
-        login.text = saved.login;
-      });
-    }
   }
 
   Future<void> _submit() async {
@@ -79,14 +47,15 @@ class _LoginScreenState extends State<LoginScreen> {
       error = null;
     });
     try {
+      final saved = await _session.readConnection();
       await _session.saveConnection(
-        baseUrl: url.text,
-        db: db.text,
+        baseUrl: saved.baseUrl,
+        db: saved.db,
         login: login.text,
       );
       final s = await OdooClient.authenticate(
-        baseUrl: url.text,
-        db: db.text,
+        baseUrl: saved.baseUrl,
+        db: saved.db,
         login: login.text,
         password: password.text,
       );
@@ -109,13 +78,6 @@ class _LoginScreenState extends State<LoginScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        actions: [
-          IconButton(
-            onPressed: _openSettings,
-            icon: const Icon(Icons.settings_ethernet_rounded),
-            tooltip: 'Сервер',
-          ),
-        ],
       ),
       body: Container(
         decoration: BoxDecoration(
@@ -163,33 +125,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 color: scheme.onSurfaceVariant,
                               ),
                         ),
-                        Text(
-                          url.text,
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                        ),
                         const SizedBox(height: 24),
-                        TextField(
-                          controller: url,
-                          decoration: InputDecoration(
-                            labelText: 'Сервер',
-                            prefixIcon: const Icon(Icons.dns_outlined),
-                            helperText: serverUrlHint(),
-                          ),
-                          keyboardType: TextInputType.url,
-                          autocorrect: false,
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: db,
-                          decoration: const InputDecoration(
-                            labelText: 'База',
-                            prefixIcon: Icon(Icons.storage_outlined),
-                          ),
-                          autocorrect: false,
-                        ),
-                        const SizedBox(height: 12),
                         TextField(
                           controller: login,
                           decoration: const InputDecoration(

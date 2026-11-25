@@ -1,6 +1,25 @@
 from odoo import api, fields, models
 
 
+class StockMove(models.Model):
+    _inherit = "stock.move"
+
+    vallheim_issue_line_id = fields.Many2one(
+        "vallheim.issue.line",
+        string="Строка отпуска Vallheim",
+        ondelete="set null",
+        index=True,
+        copy=False,
+    )
+
+    def _prepare_merge_moves_distinct_fields(self):
+        fields_list = super()._prepare_merge_moves_distinct_fields()
+        # Одинаковый товар с разным весом — разные строки отпуска; не сливать в один move.
+        if "vallheim_issue_line_id" not in fields_list:
+            fields_list.append("vallheim_issue_line_id")
+        return fields_list
+
+
 class IrUiMenu(models.Model):
     _inherit = "ir.ui.menu"
 

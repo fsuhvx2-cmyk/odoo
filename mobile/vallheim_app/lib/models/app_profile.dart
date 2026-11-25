@@ -70,6 +70,9 @@ class AppProfile {
 
   bool get showOrganizers => menus['organizers'] == true;
 
+  /// Номенклатура и профили — только директор.
+  bool get showAdmin => isDirector;
+
   String get eventsMenuTitle => 'Мероприятия';
   String get issuesMenuTitle => 'Выдача и приёмка';
 }

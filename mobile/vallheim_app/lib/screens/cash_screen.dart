@@ -28,7 +28,17 @@ class _CashScreenState extends State<CashScreen> {
     super.dispose();
   }
 
+  bool get _canEdit => widget.event['can_edit_cash'] == true;
+
+  String? get _blockedReason {
+    final r = widget.event['cash_edit_blocked_reason'];
+    if (r == null) return null;
+    final s = '$r'.trim();
+    return s.isEmpty || s == 'null' ? null : s;
+  }
+
   Future<void> _save() async {
+    if (!_canEdit) return;
     setState(() => busy = true);
     try {
       await widget.api.setCash(
@@ -50,6 +60,7 @@ class _CashScreenState extends State<CashScreen> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final canEdit = _canEdit;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Касса мероприятия')),
@@ -57,7 +68,9 @@ class _CashScreenState extends State<CashScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           Text(
-            'ТО за всё мероприятие: наличные, карта и перевод.',
+            canEdit
+                ? 'ТО за всё мероприятие: наличные, карта и перевод. Вносит получатель.'
+                : (_blockedReason ?? 'Кассу сейчас менять нельзя.'),
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -65,6 +78,7 @@ class _CashScreenState extends State<CashScreen> {
           const SizedBox(height: 20),
           TextField(
             controller: cash,
+            readOnly: !canEdit,
             decoration: const InputDecoration(
               labelText: 'Наличные, ₽',
               border: OutlineInputBorder(),
@@ -74,6 +88,7 @@ class _CashScreenState extends State<CashScreen> {
           const SizedBox(height: 16),
           TextField(
             controller: card,
+            readOnly: !canEdit,
             decoration: const InputDecoration(
               labelText: 'Безнал / карта, ₽',
               border: OutlineInputBorder(),
@@ -83,23 +98,26 @@ class _CashScreenState extends State<CashScreen> {
           const SizedBox(height: 16),
           TextField(
             controller: transfer,
+            readOnly: !canEdit,
             decoration: const InputDecoration(
               labelText: 'Перевод, ₽',
               border: OutlineInputBorder(),
             ),
             keyboardType: TextInputType.number,
           ),
-          const SizedBox(height: 28),
-          FilledButton(
-            onPressed: busy ? null : _save,
-            child: busy
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Сохранить'),
-          ),
+          if (canEdit) ...[
+            const SizedBox(height: 28),
+            FilledButton(
+              onPressed: busy ? null : _save,
+              child: busy
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Сохранить'),
+            ),
+          ],
         ],
       ),
     );

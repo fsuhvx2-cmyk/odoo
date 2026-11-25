@@ -34,6 +34,8 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
   Future<void>? _initFuture;
   bool _capturing = false;
   bool _liveFailed = false;
+  Future<void>? _startTask;
+  int _startGen = 0;
 
   bool get _useLiveCamera => useLiveCameraPreview && !_liveFailed;
 
@@ -63,12 +65,24 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
 
   Future<void> takePhoto() => _takePhoto();
 
-  Future<void> _startCamera() async {
+  Future<void> _startCamera() {
+    final pending = _startTask;
+    if (pending != null) return pending;
+    final task = _openCameraOnce();
+    _startTask = task;
+    return task.whenComplete(() {
+      if (identical(_startTask, task)) _startTask = null;
+    });
+  }
+
+  Future<void> _openCameraOnce() async {
+    final gen = ++_startGen;
     await _disposeCamera();
     try {
       final cameras = await availableCameras();
-      if (cameras.isEmpty || !mounted) {
-        if (mounted) setState(() => _liveFailed = true);
+      if (gen != _startGen || !mounted) return;
+      if (cameras.isEmpty) {
+        setState(() => _liveFailed = true);
         return;
       }
       final selected = cameras.firstWhere(
@@ -81,13 +95,20 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
         enableAudio: false,
       );
       _controller = controller;
-      _initFuture = controller.initialize();
-      await _initFuture;
-      if (!mounted) return;
+      final init = controller.initialize();
+      _initFuture = init;
+      await init;
+      if (gen != _startGen || !mounted) {
+        await controller.dispose();
+        if (identical(_controller, controller)) _controller = null;
+        return;
+      }
       setState(() => _liveFailed = false);
     } catch (_) {
-      await _disposeCamera();
-      if (mounted) setState(() => _liveFailed = true);
+      if (gen == _startGen) {
+        await _disposeCamera();
+        if (mounted) setState(() => _liveFailed = true);
+      }
     }
   }
 
@@ -112,8 +133,10 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
         bytes: bytes,
         originalFileName: 'goods_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
+      if (!mounted) return;
+      // Сначала показать фото, потом гасить превью — без пустой рамки между ними.
+      widget.onPhotoChanged(prepared.bytes);
       await _disposeCamera();
-      if (mounted) widget.onPhotoChanged(prepared.bytes);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -127,9 +150,23 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
 
   Future<void> _captureFallback() async {
     if (!mounted || _capturing) return;
+    // В браузере повторный вызов камеры снова спрашивает разрешение и перезапускает превью.
+    if (kIsWeb) {
+      final insecure = !webLiveCameraSupported();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            insecure
+                ? 'Откройте https://…:8443/app/ и разрешите камеру'
+                : 'Разрешите камеру один раз (постоянно) и нажмите «фото» ещё раз.',
+          ),
+        ),
+      );
+      return;
+    }
     setState(() => _capturing = true);
     try {
-      final photo = await PhotoCapture.pick(context);
+      final photo = await DocumentPhotoCapture.captureFromCamera(context: context);
       if (photo != null && mounted) widget.onPhotoChanged(photo.bytes);
     } finally {
       if (mounted) setState(() => _capturing = false);
@@ -138,11 +175,18 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
 
   Future<void> _takePhoto() async {
     if (_capturing) return;
-    if (_useLiveCamera && _controller != null) {
-      await _captureLive();
-    } else {
-      await _captureFallback();
+    if (_useLiveCamera && !_liveFailed) {
+      if (_controller == null) {
+        await _startCamera();
+      } else {
+        await _initFuture;
+      }
+      if (_controller != null) {
+        await _captureLive();
+        return;
+      }
     }
+    await _captureFallback();
   }
 
   Widget _frame({required Widget child}) {

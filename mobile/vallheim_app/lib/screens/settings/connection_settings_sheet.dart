@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../utils/default_server_url.dart';
-
 class ConnectionSettingsSheet extends StatefulWidget {
   const ConnectionSettingsSheet({
     super.key,
@@ -55,31 +53,12 @@ class _ConnectionSettingsSheetState extends State<ConnectionSettingsSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Сервер', style: Theme.of(context).textTheme.titleMedium),
+          Text('Логин', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 12),
-          TextField(
-            controller: url,
-            decoration: InputDecoration(
-              labelText: 'URL Odoo',
-              helperText: serverUrlHint(),
-            ),
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-          ),
-          TextField(
-            controller: db,
-            decoration: const InputDecoration(labelText: 'База'),
-            autocorrect: false,
-          ),
           TextField(
             controller: login,
             decoration: const InputDecoration(labelText: 'Логин'),
             autocorrect: false,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Обновления приложения проверяются через тот же URL Odoo.',
-            style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
           FilledButton(onPressed: _save, child: const Text('Сохранить')),

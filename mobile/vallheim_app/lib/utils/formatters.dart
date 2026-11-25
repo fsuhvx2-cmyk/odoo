@@ -6,6 +6,17 @@ final gramsInt = NumberFormat('#,##0', 'ru_RU');
 
 int toGramsInt(num value) => value.round();
 
+/// «Название ЯР0001» — одинаковые названия различаются номером.
+String eventLabel(Map<String, dynamic> event) {
+  final label = '${event['label'] ?? ''}'.trim();
+  if (label.isNotEmpty && label != 'null') return label;
+  final name = '${event['name'] ?? ''}'.trim();
+  final code = '${event['code'] ?? ''}'.trim();
+  if (code.isEmpty || code == '/' || code == 'null') return name;
+  if (name.isEmpty) return code;
+  return '$name $code';
+}
+
 String eventStatusRu(String? s) => switch (s) {
       'draft' => 'Черновик',
       'confirmed' => 'Подтверждено',

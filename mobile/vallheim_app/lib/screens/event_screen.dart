@@ -46,10 +46,7 @@ class _EventScreenState extends State<EventScreen> with ProcessScreenMixin {
 
   EventProcess get process => EventProcess.fromEvent(data!, issue);
 
-  bool get _canCash {
-    final s = '${data?['status']}';
-    return s == 'active' || s == 'closed';
-  }
+  bool get _canCash => data?['can_edit_cash'] == true;
 
   Future<void> _load() async {
     setState(() {
@@ -337,7 +334,7 @@ class _EventScreenState extends State<EventScreen> with ProcessScreenMixin {
     final fabActions = _fabActions(p);
 
     return Scaffold(
-      appBar: AppBar(title: Text('${e['name']}')),
+      appBar: AppBar(title: Text(eventLabel(e))),
       body: Stack(
         children: [
           RefreshIndicator(
@@ -381,6 +378,50 @@ class _EventScreenState extends State<EventScreen> with ProcessScreenMixin {
                 const SizedBox(height: 8),
                 _quickActions(p),
                 const SizedBox(height: 16),
+                SectionCard(
+                  title: 'Отпуск и приёмка',
+                  child: iss == null
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Документ ещё не создан',
+                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                            ),
+                            if (_profile.canManageIssueOps) ...[
+                              const SizedBox(height: 10),
+                              FilledButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => _runBusy(() => _openIssue(startIfMissing: true)),
+                                child: const Text('Начать отпуск'),
+                              ),
+                            ],
+                          ],
+                        )
+                      : InkWell(
+                          onTap: busy ? null : () => _runBusy(_openIssue),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                '${iss['name']} · ${issueStateRu('${iss['state']}')}',
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Отпуск ${gramsInt.format(toGramsInt((iss['qty_issue_admin'] as num?) ?? (iss['qty_issue_emp'] as num?) ?? 0))} г',
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Приёмка ${gramsInt.format(toGramsInt((iss['qty_receive_admin'] as num?) ?? (iss['qty_receive_emp'] as num?) ?? 0))} г',
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
                 SectionCard(
                   title: 'Касса',
                   child: Column(

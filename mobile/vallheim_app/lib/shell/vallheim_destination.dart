@@ -8,6 +8,7 @@ enum VallheimDestination {
   inventory,
   organizers,
   settlements,
+  admin,
   settings,
 }
 
@@ -20,6 +21,7 @@ extension VallheimDestinationX on VallheimDestination {
         VallheimDestination.inventory => 'Склад',
         VallheimDestination.organizers => 'Организаторы',
         VallheimDestination.settlements => 'Расчёты',
+        VallheimDestination.admin => 'Админ',
         VallheimDestination.settings => 'Настройки',
       };
 }

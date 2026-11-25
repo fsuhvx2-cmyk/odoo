@@ -225,9 +225,9 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     );
     if (!mounted) return;
     setState(() {
+      // Повторяем наименование — вес всегда новый: строка 100 г и строка 911 г не сливаются.
       _nameCtrl.text = prefs.name;
-      // Не подставляем «100» по умолчанию — пустая форма, пока пользователь не введёт вес.
-      _qtyCtrl.text = prefs.qty;
+      _qtyCtrl.text = '';
       _productId = prefs.name.isEmpty
           ? null
           : ProductCatalogCache.instance.resolveItem(prefs.name)?.id;
@@ -380,23 +380,27 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       return false;
     }
 
+    final savedName = _nameCtrl.text.trim();
     await GoodsEntryPrefs.save(
       phase: widget.phase,
       employee: widget.isEmployee,
-      name: _nameCtrl.text.trim(),
+      name: savedName,
       qty: _qtyCtrl.text.trim(),
     );
 
     final entry = _entryFromForm();
     setState(() {
       _lines.add(entry);
-      // Остаёмся на подтверждённой строке; новая — только по «+».
-      _editIndex = _lines.length - 1;
       _formDirty = false;
     });
     if (stayOnNew) {
-      // stayOnNew: перед отправкой — черновик уже в списке, форму не трогаем.
+      // Перед отправкой черновик уже в списке — форму не трогаем.
+      setState(() => _editIndex = _lines.length - 1);
+      return true;
     }
+    // Сразу новая строка: то же наименование, пустой вес — повтор не суммируется.
+    setState(() => _editIndex = null);
+    await _loadPrefsIntoForm();
     return true;
   }
 
@@ -698,9 +702,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
               border: OutlineInputBorder(),
               suffixText: 'г',
             ),
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
             inputFormatters: [
-              FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+              FilteringTextInputFormatter.digitsOnly,
             ],
             onChanged: (_) => setState(() => _formDirty = true),
           ),
@@ -791,9 +796,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
               border: OutlineInputBorder(),
               suffixText: 'г',
             ),
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
             inputFormatters: [
-              FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+              FilteringTextInputFormatter.digitsOnly,
             ],
             onChanged: (_) => setState(() => _formDirty = true),
           ),

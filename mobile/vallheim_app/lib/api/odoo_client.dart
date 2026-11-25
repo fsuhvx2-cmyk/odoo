@@ -345,12 +345,21 @@ class VallheimApi {
     String? search,
     int limit = 80,
   }) async {
-    final raw = await client.call('venue_list', [cityId, limit, search]);
+    // search via kwargs — avoids "takes N positional args" if server/client drift
+    final raw = await client.call(
+      'venue_list',
+      [cityId, limit],
+      {if (search != null && search.isNotEmpty) 'search': search},
+    );
     return (raw as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
   Future<List<Map<String, dynamic>>> cityList({String? search, int limit = 80}) async {
-    final raw = await client.call('city_list', [limit, search]);
+    final raw = await client.call(
+      'city_list',
+      [limit],
+      {if (search != null && search.isNotEmpty) 'search': search},
+    );
     return (raw as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
@@ -378,6 +387,49 @@ class VallheimApi {
 
   Future<Map<String, dynamic>> eventCreate(Map<String, dynamic> values) async =>
       Map<String, dynamic>.from(await client.call('event_create', [values]));
+
+  Future<List<Map<String, dynamic>>> adminProductList({String? search, int limit = 200}) async {
+    final raw = await client.call('admin_product_list', [], {
+      if (search != null && search.isNotEmpty) 'search': search,
+      'limit': limit,
+    });
+    return (raw as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> adminProductCreate({
+    required String name,
+    required num price,
+  }) async =>
+      Map<String, dynamic>.from(
+        await client.call('admin_product_create', [
+          {'name': name, 'price': price},
+        ]),
+      );
+
+  Future<List<Map<String, dynamic>>> adminProfileList({String? search, int limit = 80}) async {
+    final raw = await client.call('admin_profile_list', [], {
+      if (search != null && search.isNotEmpty) 'search': search,
+      'limit': limit,
+    });
+    return (raw as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> adminProfileCreate({
+    required String name,
+    required String login,
+    required String password,
+    required String role,
+  }) async =>
+      Map<String, dynamic>.from(
+        await client.call('admin_profile_create', [
+          {
+            'name': name,
+            'login': login,
+            'password': password,
+            'role': role,
+          },
+        ]),
+      );
 
   Future<Uint8List?> issueLinePhoto(int lineId) async {
     if (_photoCache.containsKey(lineId)) {
