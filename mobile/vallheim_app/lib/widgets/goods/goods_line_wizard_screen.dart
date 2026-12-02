@@ -723,16 +723,8 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     final ok = _isEditing ? await _saveEditedLine() : await _addLine();
     if (!ok || !mounted) return;
     // Live: строка сразу на сервере — вторая сторона видит в таблице.
-    final pushed = await _pushLinesToServer();
-    if (pushed && mounted) {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Строка на сервере'),
-          duration: Duration(milliseconds: 900),
-        ),
-      );
-    }
+    // Без SnackBar: на web он дергает Scaffold и сбрасывает HtmlElementView камеры.
+    await _pushLinesToServer();
   }
 
   void _onPhotoChanged(Uint8List? bytes) {
@@ -793,18 +785,22 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Widget _employeeCameraArea() {
+    // Камера отдельно от FAB: на web HtmlElementView плохо живёт под лишними
+    // перестроениями Stack; кнопки — поверх через Positioned.
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: Stack(
           fit: StackFit.expand,
           children: [
-            GoodsInlineCameraBox(
-              key: _cameraKey,
-              fill: true,
-              showCaptureButton: false,
-              photoBytes: _photoBytes,
-              onPhotoChanged: _onPhotoChanged,
+            Positioned.fill(
+              child: GoodsInlineCameraBox(
+                key: _cameraKey,
+                fill: true,
+                showCaptureButton: false,
+                photoBytes: _photoBytes,
+                onPhotoChanged: _onPhotoChanged,
+              ),
             ),
             Positioned(
               right: 12,
