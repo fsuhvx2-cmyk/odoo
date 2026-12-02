@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<odoo>
-    <data noupdate="0">
-        <!-- Отключить типы «Доставка / отгрузка» (outgoing) -->
-        <function model="stock.picking.type" name="_vallheim_disable_outgoing_and_offsite"/>
-        <function model="ir.ui.menu" name="_vallheim_hide_purchase_and_invoicing"/>
-    </data>
-</odoo>
