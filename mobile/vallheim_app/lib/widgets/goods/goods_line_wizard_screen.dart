@@ -10,7 +10,9 @@ import '../../catalog/product_catalog_cache.dart';
 import '../../services/goods_entry_prefs.dart';
 import '../../utils/formatters.dart';
 import '../../utils/product_name.dart';
+import '../../models/goods_document.dart';
 import 'goods_inline_camera_box.dart';
+import 'goods_live_peer_panel.dart';
 import 'goods_lines_summary_screen.dart';
 import 'goods_lines_table.dart';
 import 'goods_position_hint_bar.dart';
@@ -83,6 +85,9 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   bool _saving = false;
   bool _catalogReady = false;
   bool _formDirty = false;
+
+  /// 0 — свои строки, 1 — live-таблица второй стороны (склад).
+  int _directorTab = 0;
 
   final _nameCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
@@ -192,20 +197,15 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
 
   bool get _isReceive => widget.phase == 'receive';
 
-  String get _submitLabel {
-    if (_isReceive) return 'Сохранить приёмку';
-    return 'Сохранить отпуск';
-  }
+  String get _submitLabel => 'Готово';
 
   String get _submitErrorHint => _isReceive
       ? 'Не удалось сохранить приёмку'
       : 'Не удалось сохранить отпуск';
 
-  String get _persistBeforeHint =>
-      _isReceive ? 'сохранением приёмки' : 'сохранением отпуска';
+  String get _persistBeforeHint => 'отправкой';
 
-  String get _persistButtonQuote =>
-      _isReceive ? '«Сохранить приёмку»' : '«Сохранить отпуск»';
+  String get _persistButtonQuote => '«Готово»';
 
   List<GoodsLineSummaryRow> _confirmedRows() {
     return _lines
@@ -421,6 +421,109 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     return true;
   }
 
+  List<Map<String, dynamic>> _serverPhaseLines(GoodsDocument doc) {
+    final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
+    return widget.isEmployee ? phase.empLines : phase.adminLines;
+  }
+
+  void _remapLinesFromServer(List<Map<String, dynamic>> server) {
+    final used = <int>{};
+    final updated = <_GoodsLineEntry>[];
+    for (final local in _lines) {
+      Map<String, dynamic>? match;
+      if (local.id != null) {
+        for (final s in server) {
+          if (s['id'] == local.id) {
+            match = s;
+            break;
+          }
+        }
+      }
+      if (match == null) {
+        for (final s in server) {
+          final sid = s['id'] as int?;
+          if (sid == null || used.contains(sid)) continue;
+          if (s['product_id'] != local.productId) continue;
+          if (toGramsInt((s['qty'] as num?)?.toDouble() ?? 0) != toGramsInt(local.qty)) {
+            continue;
+          }
+          match = s;
+          break;
+        }
+      }
+      if (match == null) {
+        updated.add(local);
+        continue;
+      }
+      final sid = match['id'] as int?;
+      if (sid != null) used.add(sid);
+      if (sid != null &&
+          local.localKey != null &&
+          _pendingPhotos.containsKey(local.localKey)) {
+        widget.api.putLinePhoto(sid, _pendingPhotos[local.localKey!]!);
+        _pendingPhotos.remove(local.localKey);
+      }
+      updated.add(
+        _GoodsLineEntry(
+          id: sid,
+          productId: match['product_id'] as int?,
+          productName: '${match['product_name'] ?? local.productName}',
+          qty: (match['qty'] as num?)?.toDouble() ?? local.qty,
+          hasPhoto: match['has_photo'] == true || local.hasPhoto,
+          writeDate: '${match['write_date'] ?? ''}',
+        ),
+      );
+    }
+    _lines = updated;
+    _initialSnapshot = updated.map((e) => e.copy()).toList();
+  }
+
+  Future<bool> _pushLinesToServer() async {
+    if (_lines.isEmpty) return true;
+    setState(() => _saving = true);
+    try {
+      final Map<String, dynamic> raw;
+      if (widget.isEmployee) {
+        raw = await widget.api.saveEmp(
+          issueId: widget.issueId,
+          phase: widget.phase,
+          lines: _payloadLines(),
+        );
+      } else {
+        raw = await widget.api.saveAdmin(
+          issueId: widget.issueId,
+          phase: widget.phase,
+          lines: _payloadLines(),
+        );
+      }
+      if (!mounted) return false;
+      final doc = GoodsDocument.fromJson(raw);
+      setState(() => _remapLinesFromServer(_serverPhaseLines(doc)));
+      return true;
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e.message.trim().isEmpty ? _submitErrorHint : e.message,
+            ),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+      return false;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка отправки: $e')),
+        );
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   List<Map<String, dynamic>> _payloadLines() {
     return _lines.map((e) {
       final m = <String, dynamic>{
@@ -503,47 +606,12 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       return;
     }
 
-    setState(() => _saving = true);
-    try {
-      if (widget.isEmployee) {
-        await widget.api.saveEmp(
-          issueId: widget.issueId,
-          phase: widget.phase,
-          lines: _payloadLines(),
-        );
-      } else {
-        await widget.api.saveAdmin(
-          issueId: widget.issueId,
-          phase: widget.phase,
-          lines: _payloadLines(),
-        );
-      }
-      if (!mounted) return;
-      _initialSnapshot = _lines.map((e) => e.copy()).toList();
-      if (widget.embedded) {
-        await widget.onSaved?.call();
-      } else {
-        Navigator.pop(context, true);
-      }
-    } on ApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              e.message.trim().isEmpty ? _submitErrorHint : e.message,
-            ),
-            duration: const Duration(seconds: 6),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка отправки: $e')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
+    final ok = await _pushLinesToServer();
+    if (!ok || !mounted) return;
+    if (widget.embedded) {
+      await widget.onSaved?.call();
+    } else {
+      Navigator.pop(context, true);
     }
   }
 
@@ -587,10 +655,11 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       final leave = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Выйти без отправки?'),
+          title: const Text('Есть несохранённые строки'),
           content: Text(
-            'Есть несохранённые на сервере изменения. '
-            'Они будут потеряны, если не нажать $_persistButtonQuote.',
+            'Подтверждённые строки уже уходят на сервер сразу. '
+            'Сейчас в форме есть незафиксированные правки — '
+            'они пропадут, если не нажать $_persistButtonQuote.',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Остаться')),
@@ -650,10 +719,19 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Future<void> _confirmLine() async {
-    if (_isEditing) {
-      await _saveEditedLine();
-    } else {
-      await _addLine();
+    if (_saving) return;
+    final ok = _isEditing ? await _saveEditedLine() : await _addLine();
+    if (!ok || !mounted) return;
+    // Live: строка сразу на сервере — вторая сторона видит в таблице.
+    final pushed = await _pushLinesToServer();
+    if (pushed && mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Строка на сервере'),
+          duration: Duration(milliseconds: 900),
+        ),
+      );
     }
   }
 
@@ -808,6 +886,20 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     );
   }
 
+  Widget _directorTabBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: SegmentedButton<int>(
+        segments: const [
+          ButtonSegment(value: 0, label: Text('Склад')),
+          ButtonSegment(value: 1, label: Text('Сотрудник · live')),
+        ],
+        selected: {_directorTab},
+        onSelectionChanged: (s) => setState(() => _directorTab = s.first),
+      ),
+    );
+  }
+
   Widget _directorTableArea(List<GoodsLineSummaryRow> rows) {
     return Expanded(
       child: Padding(
@@ -817,6 +909,30 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
           selectedIndex: _editIndex,
           onRowTap: _startEdit,
           compact: true,
+        ),
+      ),
+    );
+  }
+
+  Widget _directorLivePeerArea() {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(11),
+            child: GoodsLivePeerPanel(
+              api: widget.api,
+              issueId: widget.issueId,
+              phase: widget.phase,
+              viewEmployeeLines: true,
+              title: 'Сотрудник',
+            ),
+          ),
         ),
       ),
     );
@@ -909,9 +1025,13 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
             _employeeFormFields(),
             _employeeCameraArea(),
           ] else ...[
-            _directorFormFields(),
-            _directorTableArea(rows),
-            _directorBottomBar(),
+            _directorTabBar(),
+            if (_directorTab == 0) ...[
+              _directorFormFields(),
+              _directorTableArea(rows),
+              _directorBottomBar(),
+            ] else
+              _directorLivePeerArea(),
           ],
         ],
       ),
@@ -928,6 +1048,7 @@ class _GoodsLineEntry {
     this.photoFilename,
     this.localKey,
     this.hasPhoto = false,
+    this.writeDate = '',
   });
 
   factory _GoodsLineEntry.fromMap(Map<String, dynamic> m) {
@@ -938,6 +1059,7 @@ class _GoodsLineEntry {
       qty: (m['qty'] as num?)?.toDouble() ?? 0,
       hasPhoto: m['has_photo'] == true,
       localKey: m['_local_key']?.toString(),
+      writeDate: '${m['write_date'] ?? ''}',
     );
   }
 
@@ -949,6 +1071,7 @@ class _GoodsLineEntry {
         photoFilename: photoFilename,
         localKey: localKey,
         hasPhoto: hasPhoto,
+        writeDate: writeDate,
       );
 
   int? id;
@@ -958,4 +1081,5 @@ class _GoodsLineEntry {
   String? photoFilename;
   String? localKey;
   bool hasPhoto;
+  String writeDate;
 }
