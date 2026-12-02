@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import '../../api/odoo_client.dart';
 import '../../models/goods_document.dart';
 import '../../utils/formatters.dart';
 import '../../utils/product_name.dart';
+import 'goods_live_peer_panel.dart';
 import 'goods_lines_summary_screen.dart';
 import 'goods_lines_table.dart';
 
@@ -56,27 +58,84 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
   bool _photoLoading = false;
   bool _matchBusy = false;
   final Map<int, Uint8List> _photoCache = {};
+  final Map<int, String> _empWriteDates = {};
+  Timer? _pollTimer;
+  /// 0 — свои строки, 1 — live сотрудника (только склад).
+  int _viewTab = 0;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
+      if (!_matchBusy) unawaited(_load(quiet: true));
+    });
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  String _linesFingerprint(GoodsDocument doc) {
+    final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
+    final own = widget.isEmployee ? phase.empLines : phase.adminLines;
+    final peer = widget.isEmployee ? phase.adminLines : phase.empLines;
+    String pack(List<Map<String, dynamic>> lines) => lines
+        .map((l) => '${l['id']}|${l['product_id']}|${l['qty']}|${l['has_photo']}|${l['write_date']}')
+        .join(';');
+    return '${pack(own)}#${pack(peer)}#${phase.matchOk}';
+  }
+
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) setState(() => _loading = true);
     try {
       final raw = await widget.api.issueGet(widget.issueId);
       if (!mounted) return;
+      final next = GoodsDocument.fromJson(raw);
+      if (quiet && _doc != null && _linesFingerprint(next) == _linesFingerprint(_doc!)) {
+        return;
+      }
+      final prevEmp = _doc == null
+          ? <Map<String, dynamic>>[]
+          : ((widget.phase == 'receive' ? _doc!.receive : _doc!.issue).empLines);
       setState(() {
-        _doc = GoodsDocument.fromJson(raw);
+        _doc = next;
         _loading = false;
       });
+      _invalidateStaleEmpPhotos(prevEmp, (widget.phase == 'receive' ? next.receive : next.issue).empLines);
       await _loadPhotoForIndex(_selectedIndex);
     } on ApiException catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (!quiet) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (!quiet) setState(() => _loading = false);
+    }
+  }
+
+  void _invalidateStaleEmpPhotos(
+    List<Map<String, dynamic>> prev,
+    List<Map<String, dynamic>> next,
+  ) {
+    final prevMap = {
+      for (final l in prev)
+        if (l['id'] is int) l['id'] as int: '${l['write_date'] ?? ''}',
+    };
+    for (final l in next) {
+      final id = l['id'];
+      if (id is! int) continue;
+      final wd = '${l['write_date'] ?? ''}';
+      final old = prevMap[id] ?? _empWriteDates[id];
+      if (old != null && old != wd) {
+        _photoCache.remove(id);
+        widget.api.invalidateLinePhoto(id);
+      }
+      _empWriteDates[id] = wd;
     }
   }
 
@@ -263,6 +322,8 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
     final matchOk = phase?.matchOk ?? widget.matchOk;
     final canEdit = widget.onEdit != null;
 
+    final showPeerTab = !widget.isEmployee && !matchOk;
+
     return Scaffold(
       appBar: AppBar(
         leading: widget.embedded && widget.onPop != null
@@ -276,7 +337,7 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
           IconButton(
             onPressed: () async {
               await widget.onRefresh?.call();
-              await _load();
+              await _load(quiet: false);
             },
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -285,126 +346,167 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Material(
-            color: Theme.of(context).colorScheme.primaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-              child: Text(
-                _headerText(matchOk, lines.length),
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+          if (showPeerTab)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('Склад')),
+                  ButtonSegment(value: 1, label: Text('Сотрудник · live')),
+                ],
+                selected: {_viewTab},
+                onSelectionChanged: (s) => setState(() => _viewTab = s.first),
+              ),
+            ),
+          if (showPeerTab && _viewTab == 1)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
                     ),
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 2,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.black,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: GoodsLivePeerPanel(
+                      api: widget.api,
+                      issueId: widget.issueId,
+                      phase: widget.phase,
+                      viewEmployeeLines: true,
+                      title: 'Сотрудник',
+                    ),
                   ),
                 ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(11),
-                  child: _photoLoading
-                      ? const Center(child: CircularProgressIndicator())
-                      : _photoBytes != null
-                          ? InteractiveViewer(
-                              child: Center(
-                                child: Image.memory(_photoBytes!, fit: BoxFit.contain),
-                              ),
-                            )
-                          : Center(
-                              child: Icon(
-                                Icons.photo_camera_outlined,
-                                size: 56,
-                                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                              ),
-                            ),
+              ),
+            )
+          else ...[
+            Material(
+              color: Theme.of(context).colorScheme.primaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: Text(
+                  _headerText(matchOk, lines.length),
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                 ),
               ),
             ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            flex: 3,
-            child: Stack(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 72, bottom: 8),
-                  child: GoodsLinesTable(
-                    rows: rows,
-                    selectedIndex: lines.isEmpty ? null : _selectedIndex,
-                    onRowTap: _selectIndex,
-                    compact: true,
+            Expanded(
+              flex: 2,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
                   ),
-                ),
-                Positioned(
-                  right: 12,
-                  bottom: 12,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      FloatingActionButton(
-                        heroTag: 'review_prev',
-                        onPressed: _selectedIndex <= 0 ? null : _goPrev,
-                        tooltip: 'Предыдущая строка',
-                        child: const Icon(Icons.keyboard_arrow_up_rounded),
-                      ),
-                      const SizedBox(height: 12),
-                      FloatingActionButton(
-                        heroTag: 'review_next',
-                        onPressed:
-                            _selectedIndex >= lines.length - 1 ? null : _goNext,
-                        tooltip: 'Следующая строка',
-                        child: const Icon(Icons.keyboard_arrow_down_rounded),
-                      ),
-                      if (canEdit) ...[
-                        const SizedBox(height: 12),
-                        FloatingActionButton(
-                          heroTag: 'review_edit',
-                          onPressed: widget.onEdit,
-                          tooltip: 'Редактировать',
-                          child: const Icon(Icons.edit_outlined),
-                        ),
-                      ],
-                      if ((widget.showMatch && widget.onMatch != null) ||
-                          (!matchOk &&
-                              widget.onMatch != null &&
-                              (phase?.empLines.isNotEmpty ?? false) &&
-                              (phase?.adminLines.isNotEmpty ?? false))) ...[
-                        const SizedBox(height: 12),
-                        FloatingActionButton(
-                          heroTag: 'review_match',
-                          tooltip: widget.matchLabel ?? 'Сверить',
-                          backgroundColor: matchOk
-                              ? Colors.green.shade600
-                              : Theme.of(context).colorScheme.secondaryContainer,
-                          foregroundColor:
-                              matchOk ? Colors.white : Theme.of(context).colorScheme.onSecondaryContainer,
-                          onPressed: matchOk || _matchBusy ? null : _runMatch,
-                          child: _matchBusy
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : Icon(
-                                  matchOk ? Icons.check_rounded : Icons.fact_check_outlined,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: _photoLoading
+                        ? const Center(child: CircularProgressIndicator())
+                        : _photoBytes != null
+                            ? InteractiveViewer(
+                                child: Center(
+                                  child: Image.memory(_photoBytes!, fit: BoxFit.contain),
                                 ),
-                        ),
-                      ],
-                    ],
+                              )
+                            : Center(
+                                child: Icon(
+                                  Icons.photo_camera_outlined,
+                                  size: 56,
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
+            const Divider(height: 1),
+            Expanded(
+              flex: 3,
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 72, bottom: 8),
+                    child: GoodsLinesTable(
+                      rows: rows,
+                      selectedIndex: lines.isEmpty ? null : _selectedIndex,
+                      onRowTap: _selectIndex,
+                      compact: true,
+                    ),
+                  ),
+                  Positioned(
+                    right: 12,
+                    bottom: 12,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FloatingActionButton(
+                          heroTag: 'review_prev',
+                          onPressed: _selectedIndex <= 0 ? null : _goPrev,
+                          tooltip: 'Предыдущая строка',
+                          child: const Icon(Icons.keyboard_arrow_up_rounded),
+                        ),
+                        const SizedBox(height: 12),
+                        FloatingActionButton(
+                          heroTag: 'review_next',
+                          onPressed:
+                              _selectedIndex >= lines.length - 1 ? null : _goNext,
+                          tooltip: 'Следующая строка',
+                          child: const Icon(Icons.keyboard_arrow_down_rounded),
+                        ),
+                        if (canEdit) ...[
+                          const SizedBox(height: 12),
+                          FloatingActionButton(
+                            heroTag: 'review_edit',
+                            onPressed: widget.onEdit,
+                            tooltip: 'Редактировать',
+                            child: const Icon(Icons.edit_outlined),
+                          ),
+                        ],
+                        if ((widget.showMatch && widget.onMatch != null) ||
+                            (!matchOk &&
+                                widget.onMatch != null &&
+                                (phase?.empLines.isNotEmpty ?? false) &&
+                                (phase?.adminLines.isNotEmpty ?? false))) ...[
+                          const SizedBox(height: 12),
+                          FloatingActionButton(
+                            heroTag: 'review_match',
+                            tooltip: widget.matchLabel ?? 'Сверить',
+                            backgroundColor: matchOk
+                                ? Colors.green.shade600
+                                : Theme.of(context).colorScheme.secondaryContainer,
+                            foregroundColor: matchOk
+                                ? Colors.white
+                                : Theme.of(context).colorScheme.onSecondaryContainer,
+                            onPressed: matchOk || _matchBusy ? null : _runMatch,
+                            child: _matchBusy
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : Icon(
+                                    matchOk
+                                        ? Icons.check_rounded
+                                        : Icons.fact_check_outlined,
+                                  ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

@@ -14,7 +14,7 @@ class VallheimMobileApi(models.AbstractModel):
     _name = "vallheim.mobile.api"
     _description = "Vallheim mobile RPC"
 
-    API_VERSION = 5
+    API_VERSION = 6
 
     def _event(self, event_id, operation="read"):
         event = self.env["vallheim.event"].browse(event_id)
@@ -80,6 +80,8 @@ class VallheimMobileApi(models.AbstractModel):
             "qty": line.qty,
             "notes": getattr(line, "notes", None) or "",
             "has_photo": bool(getattr(line, "photo", False)),
+            # Для live-таблицы: клиент перезапрашивает фото при смене write_date.
+            "write_date": fields.Datetime.to_string(line.write_date) if line.write_date else "",
         }
         if hasattr(line, "unit_price"):
             data["unit_price"] = line.unit_price or 0.0
@@ -87,6 +89,50 @@ class VallheimMobileApi(models.AbstractModel):
         if with_photo and getattr(line, "photo", False):
             data["photo"] = line.photo.decode("utf-8") if isinstance(line.photo, bytes) else line.photo
         return data
+
+    def _sync_o2m_lines(self, issue, field_name, lines, *, phase_value, employee=False):
+        """Сохранить список строк без clear(): update/create/delete по id.
+
+        Так живая таблица второй стороны не теряет id и кэш фото.
+        """
+        records = getattr(issue, field_name)
+        existing = {rec.id: rec for rec in records}
+        commands = []
+        seen = set()
+        for raw in lines or []:
+            product = self.env["product.product"].browse(int(raw["product_id"]))
+            if not product.exists():
+                raise UserError("Товар не найден.")
+            vals = {
+                "phase": phase_value,
+                "product_id": product.id,
+                "qty": float(raw.get("qty") or 0),
+            }
+            if employee:
+                vals["notes"] = raw.get("notes") or ""
+                photo = raw.get("photo")
+                if photo:
+                    vals["photo"] = photo
+                    vals["photo_filename"] = raw.get("photo_filename") or "photo.jpg"
+            else:
+                vals["unit_price"] = float(raw.get("unit_price") or product.lst_price or 0)
+                vals["cost_price"] = float(raw.get("cost_price") or product.standard_price or 0)
+
+            line_id = int(raw["id"]) if raw.get("id") else None
+            if line_id and line_id in existing:
+                # Без нового photo поле не трогаем — иначе Binary обнулится.
+                commands.append(Command.update(line_id, vals))
+                seen.add(line_id)
+            else:
+                if employee and not vals.get("photo") and raw.get("id"):
+                    # Клиент мог прислать устаревший id — создаём без фото, если нет.
+                    pass
+                commands.append(Command.create(vals))
+        for line_id in existing:
+            if line_id not in seen:
+                commands.append(Command.delete(line_id))
+        # sudo: у продавца нет стабильного unlink в ACL на массовую замену; права уже проверены.
+        issue.sudo().write({field_name: commands})
 
     def _match_dump(self, rows):
         return [
@@ -518,72 +564,49 @@ class VallheimMobileApi(models.AbstractModel):
 
     @api.model
     def issue_save_emp_lines(self, issue_id, phase, lines):
-        """phase: issue | receive. lines: [{product_id, qty, photo?, notes?}]"""
+        """phase: issue | receive. lines: [{id?, product_id, qty, photo?, notes?}]
+
+        Построчный live: клиент шлёт полный актуальный список; id сохраняются.
+        """
         issue = self._issue(issue_id, "write")
         self._assert_can_edit_emp(issue)
         if phase == "issue":
             if issue.state != "draft":
                 raise UserError("Отпуск сотрудника правится в черновике.")
             field = "issue_emp_line_ids"
+            phase_value = "issue"
         elif phase == "receive":
             if issue.state != "return_draft":
                 raise UserError("Приёмка сотрудника — после «Начать приёмку».")
             field = "return_emp_line_ids"
+            phase_value = "return"
         else:
             raise UserError("Неизвестный этап.")
-        # После бизнес-проверки заменяем строки от имени суперпользователя:
-        # у продавца нет unlink в ACL, а мобильный клиент шлёт полный список.
-        old_photos = {
-            l.id: (l.photo, l.photo_filename)
-            for l in getattr(issue, field)
-            if l.photo
-        }
-        commands = [Command.clear()]
-        for raw in lines or []:
-            vals = {
-                "phase": "return" if phase == "receive" else "issue",
-                "product_id": int(raw["product_id"]),
-                "qty": float(raw.get("qty") or 0),
-                "notes": raw.get("notes") or "",
-            }
-            photo = raw.get("photo")
-            if photo:
-                vals["photo"] = photo
-                vals["photo_filename"] = raw.get("photo_filename") or "photo.jpg"
-            elif raw.get("id") and int(raw["id"]) in old_photos:
-                blob, filename = old_photos[int(raw["id"])]
-                vals["photo"] = blob
-                vals["photo_filename"] = filename or "photo.jpg"
-            commands.append(Command.create(vals))
-        issue.sudo().write({field: commands})
+        self._sync_o2m_lines(
+            issue, field, lines, phase_value=phase_value, employee=True
+        )
         return self._issue_dump(issue)
 
     @api.model
     def issue_save_admin_lines(self, issue_id, phase, lines):
+        """phase: issue | receive. lines: [{id?, product_id, qty, unit_price?, cost_price?}]"""
         issue = self._issue(issue_id, "write")
         self._assert_can_edit_admin(issue)
         if phase == "issue":
             if issue.state != "draft":
                 raise UserError("Отпуск админа правится в черновике.")
             field = "issue_admin_line_ids"
+            phase_value = "issue"
         elif phase == "receive":
             if issue.state != "return_draft":
                 raise UserError("Приёмка админа — после «Начать приёмку».")
             field = "return_admin_line_ids"
+            phase_value = "return"
         else:
             raise UserError("Неизвестный этап.")
-        commands = [Command.clear()]
-        for raw in lines or []:
-            product = self.env["product.product"].browse(int(raw["product_id"]))
-            vals = {
-                "phase": "return" if phase == "receive" else "issue",
-                "product_id": product.id,
-                "qty": float(raw.get("qty") or 0),
-                "unit_price": float(raw.get("unit_price") or product.lst_price or 0),
-                "cost_price": float(raw.get("cost_price") or product.standard_price or 0),
-            }
-            commands.append(Command.create(vals))
-        issue.sudo().write({field: commands})
+        self._sync_o2m_lines(
+            issue, field, lines, phase_value=phase_value, employee=False
+        )
         return self._issue_dump(issue)
 
     @api.model

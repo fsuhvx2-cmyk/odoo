@@ -10,6 +10,10 @@ import '../../media/photo_ingest.dart';
 import '../../utils/web_camera.dart';
 
 /// Активная камера в рамке; после съёмки — превью с кнопкой удаления.
+///
+/// На Flutter web live-превью — HtmlElementView: нельзя клипать/трансформировать
+/// (ClipRRect / FittedBox / Opacity), иначе видео чёрное, а takePicture всё ещё
+/// работает. Рамку рисуем без clip; скругление — только у снимка.
 class GoodsInlineCameraBox extends StatefulWidget {
   const GoodsInlineCameraBox({
     super.key,
@@ -29,21 +33,48 @@ class GoodsInlineCameraBox extends StatefulWidget {
   State<GoodsInlineCameraBox> createState() => GoodsInlineCameraBoxState();
 }
 
-class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
+class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
+    with WidgetsBindingObserver {
   CameraController? _controller;
   Future<void>? _initFuture;
   bool _capturing = false;
   bool _liveFailed = false;
+  bool _previewReady = false;
   Future<void>? _startTask;
   int _startGen = 0;
 
   bool get _useLiveCamera => useLiveCameraPreview && !_liveFailed;
 
+  ResolutionPreset get _preset {
+    // Web / слабые планшеты: medium часто даёт чёрный/рваный preview.
+    if (kIsWeb) return ResolutionPreset.low;
+    return ResolutionPreset.medium;
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.photoBytes == null && _useLiveCamera) {
       _startCamera();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final c = _controller;
+    if (!_useLiveCamera || c == null || !c.value.isInitialized) return;
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      // Web: вкладка в фоне — поток часто «замирает»; после возврата переоткроем.
+      if (kIsWeb) {
+        _disposeCamera();
+        if (mounted) setState(() => _previewReady = false);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (widget.photoBytes == null && _controller == null) {
+        _startCamera();
+      }
     }
   }
 
@@ -59,6 +90,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _disposeCamera();
     super.dispose();
   }
@@ -78,6 +110,12 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
   Future<void> _openCameraOnce() async {
     final gen = ++_startGen;
     await _disposeCamera();
+    if (mounted) {
+      setState(() {
+        _previewReady = false;
+        _liveFailed = false;
+      });
+    }
     try {
       final cameras = await availableCameras();
       if (gen != _startGen || !mounted) return;
@@ -91,7 +129,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
       );
       final controller = CameraController(
         selected,
-        ResolutionPreset.medium,
+        _preset,
         enableAudio: false,
       );
       _controller = controller;
@@ -103,11 +141,26 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
         if (identical(_controller, controller)) _controller = null;
         return;
       }
-      setState(() => _liveFailed = false);
+      // Web: один кадр после init — иначе HtmlElementView иногда остаётся пустым.
+      setState(() {
+        _liveFailed = false;
+        _previewReady = true;
+      });
+      if (kIsWeb) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || gen != _startGen) return;
+          if (identical(_controller, controller)) setState(() {});
+        });
+      }
     } catch (_) {
       if (gen == _startGen) {
         await _disposeCamera();
-        if (mounted) setState(() => _liveFailed = true);
+        if (mounted) {
+          setState(() {
+            _liveFailed = true;
+            _previewReady = false;
+          });
+        }
       }
     }
   }
@@ -116,6 +169,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
     final c = _controller;
     _controller = null;
     _initFuture = null;
+    _previewReady = false;
     if (c != null) {
       await c.dispose();
     }
@@ -189,7 +243,20 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
     await _captureFallback();
   }
 
-  Widget _frame({required Widget child}) {
+  /// Рамка без ClipRRect — обязательно для web HtmlElementView.
+  Widget _frameLive({required Widget child}) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.black,
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _framePhoto({required Widget child}) {
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -226,6 +293,17 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
     );
   }
 
+  Widget _cameraPreviewLayer(CameraController controller) {
+    // Не клипать и не масштабировать через FittedBox на web — ломает video element.
+    // ValueKey(controller): при setState родителя не пересоздаём HtmlElementView.
+    final preview = KeyedSubtree(
+      key: ValueKey(controller),
+      child: CameraPreview(controller),
+    );
+    if (!widget.fill) return preview;
+    return SizedBox.expand(child: preview);
+  }
+
   Widget _liveContent(ColorScheme scheme) {
     if (!_useLiveCamera || _controller == null) {
       return _previewPlaceholder(scheme);
@@ -233,13 +311,18 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
     return FutureBuilder<void>(
       future: _initFuture,
       builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
+        if (snapshot.connectionState != ConnectionState.done ||
+            snapshot.hasError ||
+            !_previewReady ||
+            _controller == null ||
+            !_controller!.value.isInitialized) {
+          if (snapshot.hasError) return _previewPlaceholder(scheme);
+          return const ColoredBox(
+            color: Colors.black,
+            child: Center(child: CircularProgressIndicator()),
+          );
         }
-        if (snapshot.hasError) {
-          return _previewPlaceholder(scheme);
-        }
-        return CameraPreview(_controller!);
+        return _cameraPreviewLayer(_controller!);
       },
     );
   }
@@ -278,7 +361,9 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
                 Text(
                   insecureWeb
                       ? 'Живая камера: откройте https://<IP>:8443/app/ (разрешите сертификат)'
-                      : 'Камера или файл с планшета',
+                      : (_liveFailed
+                          ? 'Не удалось открыть live-камеру. Обновите страницу или проверьте разрешение.'
+                          : 'Камера или файл с планшета'),
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -297,10 +382,10 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
     final scheme = Theme.of(context).colorScheme;
 
     if (widget.fill) {
-      final child = widget.photoBytes != null
-          ? _photoContent()
-          : _liveContent(scheme);
-      return _frame(child: child);
+      if (widget.photoBytes != null) {
+        return SizedBox.expand(child: _framePhoto(child: _photoContent()));
+      }
+      return SizedBox.expand(child: _frameLive(child: _liveContent(scheme)));
     }
 
     if (widget.photoBytes != null) {
@@ -309,7 +394,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
         children: [
           AspectRatio(
             aspectRatio: 4 / 3,
-            child: _frame(child: _photoContent()),
+            child: _framePhoto(child: _photoContent()),
           ),
         ],
       );
@@ -333,7 +418,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox> {
         if (widget.showCaptureButton) const SizedBox(height: 8),
         AspectRatio(
           aspectRatio: 4 / 3,
-          child: _frame(child: _liveContent(scheme)),
+          child: _frameLive(child: _liveContent(scheme)),
         ),
       ],
     );

@@ -284,11 +284,19 @@ class VallheimApi {
     required String phase,
     required List<Map<String, dynamic>> lines,
   }) async {
-    final result = Map<String, dynamic>.from(
+    // Не чистим весь кэш: live-таблица другой стороны держит превью по id.
+    // Инвалидация — точечно через invalidateLinePhoto / write_date.
+    return Map<String, dynamic>.from(
       await client.call('issue_save_emp_lines', [issueId, phase, lines]),
     );
-    _photoCache.clear();
-    return result;
+  }
+
+  void invalidateLinePhoto(int lineId) {
+    _photoCache.remove(lineId);
+  }
+
+  void putLinePhoto(int lineId, Uint8List bytes) {
+    _photoCache[lineId] = bytes;
   }
 
   Future<Map<String, dynamic>> saveAdmin({
@@ -431,14 +439,17 @@ class VallheimApi {
         ]),
       );
 
-  Future<Uint8List?> issueLinePhoto(int lineId) async {
-    if (_photoCache.containsKey(lineId)) {
+  Future<Uint8List?> issueLinePhoto(int lineId, {bool force = false}) async {
+    if (!force && _photoCache.containsKey(lineId)) {
       return _photoCache[lineId];
     }
     final raw = await client.call('issue_line_photo', [lineId]);
     final map = Map<String, dynamic>.from(raw as Map);
     final b64 = map['photo']?.toString();
-    if (b64 == null || b64.isEmpty) return null;
+    if (b64 == null || b64.isEmpty) {
+      _photoCache.remove(lineId);
+      return null;
+    }
     final bytes = base64Decode(b64);
     _photoCache[lineId] = bytes;
     return bytes;
