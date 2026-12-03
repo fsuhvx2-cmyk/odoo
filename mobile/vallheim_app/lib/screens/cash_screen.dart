@@ -83,7 +83,10 @@ class _CashScreenState extends State<CashScreen> {
               labelText: 'Наличные, ₽',
               border: OutlineInputBorder(),
             ),
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: false,
+              signed: false,
+            ),
           ),
           const SizedBox(height: 16),
           TextField(
@@ -93,7 +96,10 @@ class _CashScreenState extends State<CashScreen> {
               labelText: 'Безнал / карта, ₽',
               border: OutlineInputBorder(),
             ),
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: false,
+              signed: false,
+            ),
           ),
           const SizedBox(height: 16),
           TextField(
@@ -103,7 +109,10 @@ class _CashScreenState extends State<CashScreen> {
               labelText: 'Перевод, ₽',
               border: OutlineInputBorder(),
             ),
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: false,
+              signed: false,
+            ),
           ),
           if (canEdit) ...[
             const SizedBox(height: 28),

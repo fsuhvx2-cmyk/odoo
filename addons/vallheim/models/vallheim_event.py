@@ -425,17 +425,19 @@ class VallheimEvent(models.Model):
     def cash_edit_blocked_reason(self, user=None):
         """Почему кассу нельзя менять, или False если можно.
 
-        Можно: получатель, пока идёт выезд / приёмка.
-        Нельзя: не получатель; после завершения приёмки; после перехода к расчёту.
+        Можно: получатель, после отпуска товара и до закрытия мероприятия.
+        Нельзя: до отпуска; после закрытия; после приёмки; после перехода к расчёту.
         """
         self.ensure_one()
         user = user or self.env.user
-        if self.status not in ("active", "closed"):
-            return "Кассу можно вносить, когда мероприятие идёт или закрыто."
+        goods = self._goods_issue()
+        if not goods or goods.state not in self._issue_posted_states():
+            return "Кассу можно вносить после отпуска товара."
+        if self.status not in ("confirmed", "active"):
+            return "Кассу вносят после отпуска и до закрытия мероприятия."
         if not self._is_recipient_user(user):
             return "Кассу вносит только получатель товара."
-        issues = self.issue_ids.filtered(lambda i: i.doc_kind == "issue")
-        if any(i.state == "returned" for i in issues):
+        if goods.state == "returned":
             return "После приёмки товара кассу менять нельзя."
         Settlement = self.env["vallheim.settlement"]
         if Settlement.search_count([("event_id", "=", self.id)]):

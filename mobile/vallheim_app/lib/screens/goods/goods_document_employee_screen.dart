@@ -54,11 +54,18 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
       return;
     }
     final d = doc!;
-    if (d.issue.canEditEmp || d.state == 'draft') {
+    // После сверки — сразу просмотр (не пустой hub).
+    if (d.issue.canEditEmp ||
+        d.state == 'draft' ||
+        d.issue.empLines.isNotEmpty ||
+        d.issue.matchOk) {
       _openPhase('issue');
       return;
     }
-    if (d.receive.canEditEmp) {
+    if (d.receive.canEditEmp ||
+        d.receive.empLines.isNotEmpty ||
+        d.receive.matchOk ||
+        d.receive.started) {
       _openPhase('receive');
     }
   }
@@ -97,7 +104,8 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
       return;
     }
 
-    if (hasOwn || phase.matchOk) {
+    // Есть свои строки / сверка прошла / уже проведено — экран просмотра как у склада.
+    if (hasOwn || phase.matchOk || !canEdit) {
       setState(() {
         _phase = apiPhase;
         _mode = _PhaseMode.review;

@@ -727,6 +727,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
 
   void _applyPhaseMatch(GoodsDocument doc) {
     final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
+    final prevState = _docState;
     _matchOk = phase.matchOk;
     _matchRows = [...phase.match];
     _docState = doc.state;
@@ -734,6 +735,19 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     _peerLines = widget.isEmployee
         ? [...phase.adminLines]
         : [...phase.empLines];
+    // Сотрудник: после сверки директором уходим на review (не пустой hub).
+    // Директор сам уходит через кнопку «Сверить» → onSaved.
+    final leftDraft = widget.phase == 'issue'
+        ? (prevState == 'draft' && _docState != 'draft')
+        : (prevState == 'return_draft' && _docState != 'return_draft');
+    if (leftDraft &&
+        widget.isEmployee &&
+        widget.embedded &&
+        widget.onSaved != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(widget.onSaved!.call());
+      });
+    }
   }
 
   /// Серверная сверка — только по явной кнопке директора/склада.
@@ -769,8 +783,16 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Отпуск сверен')),
+          SnackBar(
+            content: Text(
+              widget.phase == 'receive' ? 'Приёмка сверена' : 'Отпуск сверен',
+            ),
+          ),
         );
+        if (widget.embedded && widget.onSaved != null) {
+          await widget.onSaved!.call();
+          return;
+        }
       }
     } on ApiException catch (e) {
       if (mounted) {
@@ -1066,7 +1088,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
               border: OutlineInputBorder(),
               suffixText: 'г',
             ),
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: false,
+              signed: false,
+            ),
             textInputAction: TextInputAction.done,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
@@ -1162,7 +1187,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
               border: OutlineInputBorder(),
               suffixText: 'г',
             ),
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: false,
+              signed: false,
+            ),
             textInputAction: TextInputAction.done,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
@@ -1299,16 +1327,18 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
                 ),
               ),
             ),
-          TextButton(
-            onPressed: _saving ? null : _persist,
-            child: _saving
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(_submitLabel),
-          ),
+          // Embedded: выход только стрелкой назад (без дубля «Закрыть»).
+          if (!widget.embedded)
+            TextButton(
+              onPressed: _saving ? null : _persist,
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(_submitLabel),
+            ),
         ],
       ),
       body: Column(

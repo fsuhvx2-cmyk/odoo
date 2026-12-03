@@ -303,6 +303,32 @@ class _EventScreenState extends State<EventScreen>
         enabled: p.showClose,
         emphasized: p.showClose,
         onRun: () async {
+          final cashTotal = (data?['cash_total'] as num?)?.toDouble() ??
+              (((data?['amount_cash'] as num?)?.toDouble() ?? 0) +
+                  ((data?['amount_card'] as num?)?.toDouble() ?? 0) +
+                  ((data?['amount_transfer'] as num?)?.toDouble() ?? 0));
+          if (cashTotal <= 0) {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Касса нулевая'),
+                content: const Text(
+                  'Касса равна 0. Закрыть мероприятие с нулевой кассой?',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Отмена'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Закрыть'),
+                  ),
+                ],
+              ),
+            );
+            if (ok != true || !mounted) return;
+          }
           final d = await widget.api.eventClose(widget.eventId);
           await _reloadFrom(d);
         },
