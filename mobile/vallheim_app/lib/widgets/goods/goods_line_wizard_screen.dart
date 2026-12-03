@@ -101,6 +101,9 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   List<Map<String, dynamic>> _matchRows = [];
   bool _autoMatching = false;
   String? _lastAutoMatchFp;
+  DateTime? _nextAutoMatchAt;
+  /// Пока идёт push — новые confirm/фото ставим в очередь, не теряем.
+  bool _pushQueued = false;
   Timer? _photoHotSaveTimer;
   Timer? _peerPollTimer;
 
@@ -154,6 +157,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   void _markDirty() {
+    _photoHotSaveTimer?.cancel();
     if (!_formDirty) setState(() => _formDirty = true);
   }
 
@@ -635,6 +639,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       if (sid != null &&
           local.localKey != null &&
           _pendingPhotos.containsKey(local.localKey)) {
+        // Кэш превью на клиенте; на сервер фото уже ушло в payload (если было).
         widget.api.putLinePhoto(sid, _pendingPhotos[local.localKey!]!);
         _pendingPhotos.remove(local.localKey);
       }
@@ -646,6 +651,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
           qty: (match['qty'] as num?)?.toDouble() ?? local.qty,
           hasPhoto: match['has_photo'] == true || local.hasPhoto,
           writeDate: '${match['write_date'] ?? ''}',
+          localKey: null,
         ),
       );
     }
@@ -655,7 +661,12 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
 
   Future<bool> _pushLinesToServer({bool triggerMatch = true}) async {
     if (_lines.isEmpty) return true;
+    if (_saving) {
+      _pushQueued = true;
+      return false;
+    }
     setState(() => _saving = true);
+    var ok = false;
     try {
       final Map<String, dynamic> raw;
       if (widget.isEmployee) {
@@ -680,6 +691,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       if (triggerMatch && !widget.isEmployee) {
         unawaited(_tryAutoMatch(doc));
       }
+      ok = true;
       return true;
     } on ApiException catch (e) {
       if (mounted) {
@@ -702,6 +714,12 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       return false;
     } finally {
       if (mounted) setState(() => _saving = false);
+      if (ok && _pushQueued && mounted && !_matchOk) {
+        _pushQueued = false;
+        unawaited(_pushLinesToServer(triggerMatch: triggerMatch));
+      } else {
+        _pushQueued = false;
+      }
     }
   }
 
@@ -725,8 +743,14 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
 
   Future<void> _tryAutoMatch(GoodsDocument doc) async {
     // Серверная сверка только когда live все свои строки зелёные и счётчики равны.
-    if (widget.isEmployee || _autoMatching || _matchOk) return;
+    if (widget.isEmployee || _autoMatching || _matchOk || _saving) return;
     if (widget.phase != 'issue' && widget.phase != 'receive') return;
+    final state = '${doc.state}';
+    if (widget.phase == 'issue' && state != 'draft') return;
+    if (widget.phase == 'receive' && state != 'return_draft') return;
+    if (_nextAutoMatchAt != null && DateTime.now().isBefore(_nextAutoMatchAt!)) {
+      return;
+    }
     final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
     if (phase.empLines.isEmpty || phase.adminLines.isEmpty) return;
     if (phase.empLines.length != phase.adminLines.length) return;
@@ -749,9 +773,11 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       if (!mounted) return;
       final updated = GoodsDocument.fromJson(raw);
       setState(() => _applyPhaseMatch(updated));
+      _nextAutoMatchAt = null;
     } catch (_) {
-      // Live-зелёный остаётся; серверную сверку повторим на следующем poll.
+      // Live-зелёный остаётся; повторим через backoff, не долбим API.
       _lastAutoMatchFp = null;
+      _nextAutoMatchAt = DateTime.now().add(const Duration(seconds: 4));
     } finally {
       if (mounted) setState(() => _autoMatching = false);
     }
@@ -772,8 +798,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
           .map((l) => '${l['id']}|${l['product_id']}|${l['qty']}|${l['write_date']}')
           .join(';');
       final matchChanged = phase.matchOk != _matchOk;
-      if (prevFp == nextFp && !matchChanged && phase.match.isEmpty) return;
-      setState(() => _applyPhaseMatch(doc));
+      if (prevFp != nextFp || matchChanged || phase.match.isNotEmpty) {
+        setState(() => _applyPhaseMatch(doc));
+      }
+      // Автосверку пробуем даже если peer не менялся (после сбоя сети).
       if (!widget.isEmployee && !phase.matchOk && _lines.isNotEmpty) {
         await _tryAutoMatch(doc);
       }
@@ -973,7 +1001,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Future<void> _confirmLine() async {
-    if (_saving || _matchOk) return;
+    if (_matchOk) return;
+    _photoHotSaveTimer?.cancel();
+    // Сначала фиксируем строку локально, даже если push ещё идёт —
+    // очередь в _pushLinesToServer отправит уже полный список.
     final ok = _isEditing ? await _saveEditedLine() : await _addLine();
     if (!ok || !mounted) return;
     // Live: строка сразу на сервере — вторая сторона видит в таблице.
@@ -982,6 +1013,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   void _onPhotoChanged(Uint8List? bytes) {
+    _photoHotSaveTimer?.cancel();
     setState(() {
       _photoBytes = bytes;
       _formDirty = true;
@@ -992,11 +1024,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
         _photoFilename = null;
       }
     });
-    _photoHotSaveTimer?.cancel();
     if (bytes == null || !widget.isEmployee) return;
     // Горячее сохранение: фото + валидная строка → сразу на сервер.
     _photoHotSaveTimer = Timer(const Duration(milliseconds: 350), () {
-      if (!mounted || _saving || _matchOk) return;
+      if (!mounted || _matchOk) return;
       if (!_isDraftValid) return;
       unawaited(_confirmLine());
     });
