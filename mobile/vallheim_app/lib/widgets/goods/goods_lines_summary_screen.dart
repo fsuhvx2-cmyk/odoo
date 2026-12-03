@@ -9,23 +9,29 @@ class GoodsLineSummaryRow {
     required this.grams,
     this.note,
     this.unmatched = false,
+    this.matched = false,
     this.productId,
     this.matchStatus,
     this.adminGrams,
     this.empGrams,
     this.empLineId,
+    this.photoLineId,
   });
 
   final String name;
   final int grams;
   final String? note;
   final bool unmatched;
+  /// Live-сопоставление: пара найдена → зелёная подсветка.
+  final bool matched;
   /// Для красных строк сверки — просмотр деталей / фото сотрудника.
   final int? productId;
   final String? matchStatus;
   final int? adminGrams;
   final int? empGrams;
   final int? empLineId;
+  /// Откуда грузить фото в просмотрщике (обычно строка сотрудника).
+  final int? photoLineId;
 }
 
 class GoodsLinesSummaryScreen extends StatelessWidget {

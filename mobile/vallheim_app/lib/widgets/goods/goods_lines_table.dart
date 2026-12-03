@@ -4,12 +4,14 @@ import '../../utils/formatters.dart';
 import 'goods_lines_summary_screen.dart';
 
 /// Таблица строк отпуска/приёмки: №, наименование, вес (г).
+/// Зелёные — live-совпавшие; красные — расхождения сверки.
 class GoodsLinesTable extends StatelessWidget {
   const GoodsLinesTable({
     super.key,
     required this.rows,
     this.selectedIndex,
     this.onRowTap,
+    this.onRowLongPress,
     this.compact = false,
     this.showHeader = true,
   });
@@ -17,6 +19,7 @@ class GoodsLinesTable extends StatelessWidget {
   final List<GoodsLineSummaryRow> rows;
   final int? selectedIndex;
   final ValueChanged<int>? onRowTap;
+  final ValueChanged<int>? onRowLongPress;
   final bool compact;
   final bool showHeader;
 
@@ -84,10 +87,36 @@ class GoodsLinesTable extends StatelessWidget {
                   itemBuilder: (context, index) {
                     final row = rows[index];
                     final selected = selectedIndex == index;
+                    final green = row.matched && !row.unmatched;
+                    final red = row.unmatched;
+
+                    Color? fg;
+                    if (red) {
+                      fg = theme.colorScheme.error;
+                    } else if (green) {
+                      fg = Colors.green.shade800;
+                    } else if (selected) {
+                      fg = theme.colorScheme.primary;
+                    }
+
                     final nameStyle = theme.textTheme.bodyLarge?.copyWith(
-                      fontWeight: selected || row.unmatched ? FontWeight.w600 : null,
-                      color: row.unmatched ? theme.colorScheme.error : null,
+                      fontWeight: selected || green || red ? FontWeight.w600 : null,
+                      color: fg,
                     );
+
+                    Color? bg;
+                    if (selected && red) {
+                      bg = theme.colorScheme.errorContainer.withValues(alpha: 0.45);
+                    } else if (selected && green) {
+                      bg = Colors.green.withValues(alpha: 0.22);
+                    } else if (selected) {
+                      bg = theme.colorScheme.primaryContainer.withValues(alpha: 0.35);
+                    } else if (green) {
+                      bg = Colors.green.withValues(alpha: 0.14);
+                    } else if (red) {
+                      bg = theme.colorScheme.errorContainer.withValues(alpha: 0.22);
+                    }
+
                     final tile = Padding(
                       padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
                       child: Row(
@@ -95,17 +124,19 @@ class GoodsLinesTable extends StatelessWidget {
                         children: [
                           SizedBox(
                             width: _numWidth,
-                            child: Text(
-                              row.unmatched ? '!' : '${index + 1}',
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: row.unmatched
-                                    ? theme.colorScheme.error
-                                    : selected
-                                        ? theme.colorScheme.primary
-                                        : theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
+                            child: green
+                                ? Icon(
+                                    Icons.check_circle,
+                                    size: 20,
+                                    color: Colors.green.shade700,
+                                  )
+                                : Text(
+                                    red ? '!' : '${index + 1}',
+                                    style: theme.textTheme.bodyLarge?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: fg ?? theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
                           ),
                           Expanded(
                             child: Column(
@@ -129,8 +160,8 @@ class GoodsLinesTable extends StatelessWidget {
                               textAlign: TextAlign.right,
                               style: theme.textTheme.bodyLarge?.copyWith(
                                 fontFeatures: const [FontFeature.tabularFigures()],
-                                fontWeight: selected || row.unmatched ? FontWeight.w600 : null,
-                                color: row.unmatched ? theme.colorScheme.error : null,
+                                fontWeight: selected || green || red ? FontWeight.w600 : null,
+                                color: fg,
                               ),
                             ),
                           ),
@@ -138,16 +169,14 @@ class GoodsLinesTable extends StatelessWidget {
                       ),
                     );
 
-                    if (onRowTap == null) return tile;
+                    if (onRowTap == null && onRowLongPress == null) return tile;
 
                     return Material(
-                      color: selected
-                          ? (row.unmatched
-                              ? theme.colorScheme.errorContainer.withValues(alpha: 0.45)
-                              : theme.colorScheme.primaryContainer.withValues(alpha: 0.35))
-                          : Colors.transparent,
+                      color: bg ?? Colors.transparent,
                       child: InkWell(
-                        onTap: () => onRowTap!(index),
+                        onTap: onRowTap == null ? null : () => onRowTap!(index),
+                        onLongPress:
+                            onRowLongPress == null ? null : () => onRowLongPress!(index),
                         child: tile,
                       ),
                     );

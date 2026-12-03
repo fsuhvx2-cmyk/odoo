@@ -12,7 +12,8 @@ import '../../utils/formatters.dart';
 import '../../utils/product_name.dart';
 import '../../models/goods_document.dart';
 import 'goods_inline_camera_box.dart';
-import 'goods_live_peer_panel.dart';
+import 'goods_line_photo_viewer.dart';
+import 'goods_live_match.dart';
 import 'goods_lines_summary_screen.dart';
 import 'goods_lines_table.dart';
 import 'goods_position_hint_bar.dart';
@@ -86,9 +87,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   bool _catalogReady = false;
   bool _formDirty = false;
 
-  /// 0 — свои строки, 1 — live-таблица второй стороны (склад).
-  int _directorTab = 0;
-
   final _nameCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
   int? _productId;
@@ -97,15 +95,14 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   String? _localKey;
   final _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
 
-  /// Результат автосверки на этом же экране (директор).
-  String? _matchBanner;
+  /// Live-строки второй стороны (сотрудник ↔ склад).
+  List<Map<String, dynamic>> _peerLines = [];
   bool _matchOk = false;
   List<Map<String, dynamic>> _matchRows = [];
   bool _autoMatching = false;
   String? _lastAutoMatchFp;
   Timer? _photoHotSaveTimer;
   Timer? _peerPollTimer;
-  int _peerEmpCount = 0;
 
   @override
   void initState() {
@@ -122,11 +119,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     _loadCatalog();
     _nameCtrl.addListener(_markDirty);
     _qtyCtrl.addListener(_markDirty);
-    if (!widget.isEmployee) {
-      _peerPollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
-        unawaited(_pollPeerAndMaybeMatch());
-      });
-    }
+    _peerPollTimer = Timer.periodic(const Duration(milliseconds: 2000), (_) {
+      unawaited(_pollPeerAndMaybeMatch());
+    });
+    unawaited(_pollPeerAndMaybeMatch());
   }
 
   void _resetEmptyForm() {
@@ -224,16 +220,32 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
 
   String get _persistButtonQuote => 'галочку';
 
-  List<GoodsLineSummaryRow> _confirmedRows() {
-    final rows = _lines
-        .map(
-          (e) => GoodsLineSummaryRow(
-            name: plainProductName(e.productName, productId: e.productId),
-            grams: toGramsInt(e.qty),
-            productId: e.productId,
-          ),
-        )
+  GoodsLiveMatch get _liveMatch {
+    final own = _lines
+        .map((e) => (id: e.id, productId: e.productId, qty: e.qty))
         .toList();
+    return GoodsLiveMatch.computeEntries(own: own, peer: _peerLines);
+  }
+
+  List<GoodsLineSummaryRow> _confirmedRows() {
+    final live = _liveMatch;
+    final rows = <GoodsLineSummaryRow>[];
+    for (var i = 0; i < _lines.length; i++) {
+      final e = _lines[i];
+      final matched = live.ownMatched[i];
+      final peerId = live.peerLineIdByOwnIndex[i];
+      rows.add(
+        GoodsLineSummaryRow(
+          name: plainProductName(e.productName, productId: e.productId),
+          grams: toGramsInt(e.qty),
+          productId: e.productId,
+          matched: matched || _matchOk,
+          // Фото: у сотрудника — своё; у склада — фото пары сотрудника.
+          photoLineId: widget.isEmployee ? e.id : (peerId ?? e.id),
+          empLineId: peerId,
+        ),
+      );
+    }
     if (_matchOk || _matchRows.isEmpty) return rows;
     for (final row in _matchRows) {
       if ('${row['status']}' == 'ok') continue;
@@ -385,41 +397,61 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     return true;
   }
 
+  Future<void> _openPhotoViewer(int index) async {
+    final rows = _confirmedRows().where((r) => !r.unmatched).toList();
+    if (rows.isEmpty) return;
+    // Индекс среди «своих» строк (красные сверки в конец — в просмотр не тащим).
+    var ownIndex = index;
+    if (index >= _lines.length) {
+      ownIndex = 0;
+    }
+    final items = <GoodsLinePhotoItem>[];
+    for (var i = 0; i < _lines.length; i++) {
+      final e = _lines[i];
+      final row = i < rows.length ? rows[i] : null;
+      Uint8List? local;
+      if (e.localKey != null) local = _pendingPhotos[e.localKey!];
+      items.add(
+        GoodsLinePhotoItem(
+          name: plainProductName(e.productName, productId: e.productId),
+          grams: toGramsInt(e.qty),
+          photoLineId: row?.photoLineId ?? (widget.isEmployee ? e.id : row?.empLineId),
+          localPhoto: widget.isEmployee ? local : null,
+          matched: row?.matched ?? false,
+        ),
+      );
+    }
+    if (!mounted) return;
+    await GoodsLinePhotoViewer.open(
+      context,
+      items: items,
+      initialIndex: ownIndex.clamp(0, items.length - 1),
+      api: widget.api,
+    );
+  }
+
+  Future<void> _onRowTap(int index) async {
+    final rows = _confirmedRows();
+    if (index < 0 || index >= rows.length) return;
+    if (rows[index].unmatched) {
+      // Красная — всё равно откроем просмотр ближайшей своей / с нуля.
+      await _openPhotoViewer(0);
+      return;
+    }
+    await _openPhotoViewer(index);
+  }
+
   Future<void> _startEdit(int index) async {
     final rows = _confirmedRows();
     if (index < 0 || index >= rows.length) return;
-    final row = rows[index];
-    if (row.unmatched) {
-      await _showMatchDetail(row);
-      return;
-    }
+    if (rows[index].unmatched) return;
     if (index >= _lines.length) return;
+    if (_matchOk) return;
     if (_editIndex == index) return;
     if (!await _ensureCanLeaveForm()) return;
     if (!mounted) return;
     setState(() => _editIndex = index);
     _loadLineIntoForm(_lines[index]);
-  }
-
-  Future<void> _showMatchDetail(GoodsLineSummaryRow row) async {
-    if (!mounted) return;
-    final admin = row.adminGrams ?? 0;
-    final emp = row.empGrams ?? 0;
-    final detail = switch (row.matchStatus) {
-      'missing' => 'Есть у склада (${gramsInt.format(admin)} г), нет у сотрудника.',
-      'extra' => 'Есть у сотрудника (${gramsInt.format(emp)} г), нет у склада.',
-      _ => 'Склад: ${gramsInt.format(admin)} г\nСотрудник: ${gramsInt.format(emp)} г',
-    };
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(row.name),
-        content: Text(detail),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Ок')),
-        ],
-      ),
-    );
   }
 
   int? _resolveProductId(String name) {
@@ -628,10 +660,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
     _matchOk = phase.matchOk;
     _matchRows = [...phase.match];
-    _peerEmpCount = phase.empLines.length;
-    if (phase.matchOk) {
-      _matchBanner = 'Сверено — товар на площадке';
-    }
+    // Вторая сторона для live-зелёного.
+    _peerLines = widget.isEmployee
+        ? [...phase.adminLines]
+        : [...phase.empLines];
   }
 
   String _docMatchFp(GoodsDocument doc) {
@@ -643,26 +675,21 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Future<void> _tryAutoMatch(GoodsDocument doc) async {
+    // Серверная сверка только когда live все свои строки зелёные и счётчики равны.
     if (widget.isEmployee || _autoMatching || _matchOk) return;
     if (widget.phase != 'issue' && widget.phase != 'receive') return;
     final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
-    if (phase.empLines.isEmpty || phase.adminLines.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _matchBanner = phase.empLines.isEmpty
-              ? 'Ждём строки сотрудника…'
-              : 'Нужны строки склада';
-        });
-      }
-      return;
-    }
+    if (phase.empLines.isEmpty || phase.adminLines.isEmpty) return;
+    if (phase.empLines.length != phase.adminLines.length) return;
+    final live = GoodsLiveMatch.compute(
+      own: phase.adminLines,
+      peer: phase.empLines,
+    );
+    if (!live.allOwnMatched) return;
     final fp = _docMatchFp(doc);
     if (fp == _lastAutoMatchFp) return;
     _lastAutoMatchFp = fp;
-    setState(() {
-      _autoMatching = true;
-      _matchBanner = 'Сверка…';
-    });
+    setState(() => _autoMatching = true);
     try {
       final Map<String, dynamic> raw;
       if (widget.phase == 'receive') {
@@ -672,44 +699,33 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       }
       if (!mounted) return;
       final updated = GoodsDocument.fromJson(raw);
-      final p = widget.phase == 'receive' ? updated.receive : updated.issue;
-      final bad = p.match.where((m) => '${m['status']}' != 'ok').length;
-      setState(() {
-        _applyPhaseMatch(updated);
-        if (!p.matchOk) {
-          _matchBanner = bad > 0
-              ? 'Расхождение: $bad поз. Нажмите красную строку'
-              : 'Сверка не прошла';
-        }
-      });
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _matchBanner = e.message);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _matchBanner = 'Сверка не удалась: $e');
+      setState(() => _applyPhaseMatch(updated));
+    } catch (_) {
+      // Live-зелёный остаётся; серверную сверку повторим на следующем poll.
+      _lastAutoMatchFp = null;
     } finally {
       if (mounted) setState(() => _autoMatching = false);
     }
   }
 
   Future<void> _pollPeerAndMaybeMatch() async {
-    if (widget.isEmployee || _saving || _autoMatching || _matchOk) return;
+    if (_saving || _autoMatching) return;
     try {
       final raw = await widget.api.issueGet(widget.issueId);
       if (!mounted) return;
       final doc = GoodsDocument.fromJson(raw);
       final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
-      final empCount = phase.empLines.length;
-      final changed = empCount != _peerEmpCount || phase.matchOk != _matchOk;
-      if (!changed && phase.match.isEmpty) return;
-      setState(() {
-        _applyPhaseMatch(doc);
-        if (!phase.matchOk && empCount > 0 && _lines.isNotEmpty) {
-          _matchBanner ??= 'Можно сверить — строки с обеих сторон';
-        }
-      });
-      if (!phase.matchOk && empCount > 0 && _lines.isNotEmpty) {
+      final peer = widget.isEmployee ? phase.adminLines : phase.empLines;
+      final prevFp = _peerLines
+          .map((l) => '${l['id']}|${l['product_id']}|${l['qty']}|${l['write_date']}')
+          .join(';');
+      final nextFp = peer
+          .map((l) => '${l['id']}|${l['product_id']}|${l['qty']}|${l['write_date']}')
+          .join(';');
+      final matchChanged = phase.matchOk != _matchOk;
+      if (prevFp == nextFp && !matchChanged && phase.match.isEmpty) return;
+      setState(() => _applyPhaseMatch(doc));
+      if (!widget.isEmployee && !phase.matchOk && _lines.isNotEmpty) {
         await _tryAutoMatch(doc);
       }
     } catch (_) {}
@@ -1079,53 +1095,17 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     );
   }
 
-  Widget _directorTabBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      child: SegmentedButton<int>(
-        segments: const [
-          ButtonSegment(value: 0, label: Text('Склад')),
-          ButtonSegment(value: 1, label: Text('Сотрудник · live')),
-        ],
-        selected: {_directorTab},
-        onSelectionChanged: (s) => setState(() => _directorTab = s.first),
-      ),
-    );
-  }
-
-  Widget _directorTableArea(List<GoodsLineSummaryRow> rows) {
+  Widget _linesTableArea(List<GoodsLineSummaryRow> rows, {int flex = 1}) {
     return Expanded(
+      flex: flex,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
         child: GoodsLinesTable(
           rows: rows,
           selectedIndex: _editIndex,
-          onRowTap: _startEdit,
+          onRowTap: _onRowTap,
+          onRowLongPress: _matchOk ? null : _startEdit,
           compact: true,
-        ),
-      ),
-    );
-  }
-
-  Widget _directorLivePeerArea() {
-    return Expanded(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(11),
-            child: GoodsLivePeerPanel(
-              api: widget.api,
-              issueId: widget.issueId,
-              phase: widget.phase,
-              viewEmployeeLines: true,
-              title: 'Сотрудник',
-            ),
-          ),
         ),
       ),
     );
@@ -1181,47 +1161,12 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     );
   }
 
-  Widget _matchStatusBanner(BuildContext context) {
-    final text = _matchBanner;
-    if (text == null || text.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    final ok = _matchOk;
-    return Material(
-      color: ok ? Colors.green.shade700 : theme.colorScheme.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            if (_autoMatching) ...[
-              SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: ok ? Colors.white : theme.colorScheme.onErrorContainer,
-                ),
-              ),
-              const SizedBox(width: 10),
-            ],
-            Expanded(
-              child: Text(
-                text,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: ok ? Colors.white : theme.colorScheme.onErrorContainer,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final rows = _confirmedRows();
     final locked = _matchOk;
+    final live = _liveMatch;
+    final matchedCount = live.ownMatched.where((m) => m).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -1237,6 +1182,17 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          if (_autoMatching)
+            const Padding(
+              padding: EdgeInsets.only(right: 8),
+              child: Center(
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            ),
           TextButton(
             onPressed: _saving ? null : _persist,
             child: _saving
@@ -1251,23 +1207,35 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       ),
       body: Column(
         children: [
-          _matchStatusBanner(context),
           _totalBar(context),
+          if (_lines.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  locked
+                      ? 'Сверено'
+                      : 'Совпало $matchedCount / ${_lines.length}',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: locked || matchedCount == _lines.length
+                            ? Colors.green.shade800
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+            ),
           if (widget.isEmployee) ...[
             if (!locked) _employeeFormFields(),
+            if (_lines.isNotEmpty) _linesTableArea(rows, flex: 2),
             if (!locked) _employeeCameraArea(),
-            if (locked)
-              const Expanded(
-                child: Center(child: Text('Отпуск сверен — правки закрыты')),
-              ),
+            if (locked && _lines.isEmpty)
+              const Expanded(child: Center(child: Text('Сверено'))),
           ] else ...[
-            _directorTabBar(),
-            if (_directorTab == 0) ...[
-              if (!locked) _directorFormFields(),
-              _directorTableArea(rows),
-              if (!locked) _directorBottomBar(),
-            ] else
-              _directorLivePeerArea(),
+            if (!locked) _directorFormFields(),
+            _linesTableArea(rows, flex: 3),
+            if (!locked) _directorBottomBar(),
           ],
         ],
       ),
