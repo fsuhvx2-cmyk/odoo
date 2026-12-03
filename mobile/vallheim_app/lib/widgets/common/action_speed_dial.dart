@@ -6,6 +6,7 @@ class ActionSpeedDialItem {
     required this.label,
     required this.onPressed,
     this.emphasized = false,
+    this.done = false,
     this.intervalStart = 0,
   });
 
@@ -13,6 +14,8 @@ class ActionSpeedDialItem {
   final String label;
   final VoidCallback? onPressed;
   final bool emphasized;
+  /// Пройденный шаг пайплайна (галочка, приглушённый вид).
+  final bool done;
   final double intervalStart;
 }
 
@@ -21,10 +24,13 @@ class ActionSpeedDial extends StatefulWidget {
     super.key,
     required this.actions,
     this.busy = false,
+    this.complete = false,
   });
 
   final List<ActionSpeedDialItem> actions;
   final bool busy;
+  /// Весь пайплайн завершён (расчёт зафиксирован).
+  final bool complete;
 
   @override
   State<ActionSpeedDial> createState() => _ActionSpeedDialState();
@@ -66,11 +72,26 @@ class _ActionSpeedDialState extends State<ActionSpeedDial>
   }
 
   Widget _action(ActionSpeedDialItem item) {
+    final scheme = Theme.of(context).colorScheme;
     final curved = CurvedAnimation(
       parent: _ctrl,
       curve: Interval(item.intervalStart, 1.0, curve: Curves.easeOutCubic),
-      reverseCurve: Interval(0.0, 1.0 - item.intervalStart, curve: Curves.easeInCubic),
+      reverseCurve:
+          Interval(0.0, 1.0 - item.intervalStart, curve: Curves.easeInCubic),
     );
+    final Color? bg;
+    final Color? fg;
+    if (item.done) {
+      bg = Colors.green.shade600;
+      fg = Colors.white;
+    } else if (item.emphasized) {
+      bg = scheme.primary;
+      fg = scheme.onPrimary;
+    } else {
+      bg = null;
+      fg = null;
+    }
+
     return FadeTransition(
       opacity: curved,
       child: SlideTransition(
@@ -87,13 +108,21 @@ class _ActionSpeedDialState extends State<ActionSpeedDial>
               Material(
                 elevation: 2,
                 borderRadius: BorderRadius.circular(8),
-                color: Theme.of(context).colorScheme.surface,
+                color: scheme.surface,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   child: Text(
                     item.label,
                     softWrap: false,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: item.done
+                          ? Colors.green.shade800
+                          : item.onPressed == null
+                              ? scheme.onSurfaceVariant
+                              : null,
+                    ),
                   ),
                 ),
               ),
@@ -104,19 +133,17 @@ class _ActionSpeedDialState extends State<ActionSpeedDial>
                 child: Center(
                   child: FloatingActionButton.small(
                     heroTag: 'v-speed-${item.label}',
-                    backgroundColor: item.emphasized
-                        ? Theme.of(context).colorScheme.primary
-                        : null,
-                    foregroundColor: item.emphasized
-                        ? Theme.of(context).colorScheme.onPrimary
-                        : null,
+                    backgroundColor: bg,
+                    foregroundColor: fg,
                     onPressed: item.onPressed == null || widget.busy
                         ? null
                         : () {
                             _close();
                             item.onPressed!();
                           },
-                    child: Icon(item.icon),
+                    child: Icon(
+                      item.done ? Icons.check_rounded : item.icon,
+                    ),
                   ),
                 ),
               ),
@@ -158,12 +185,22 @@ class _ActionSpeedDialState extends State<ActionSpeedDial>
           height: 56,
           child: FloatingActionButton(
             heroTag: 'v-speed-root',
-            tooltip: _open ? 'Закрыть' : 'Действия',
+            tooltip: widget.complete
+                ? 'Готово'
+                : (_open ? 'Закрыть' : 'Действия'),
+            backgroundColor: widget.complete ? Colors.green.shade600 : null,
+            foregroundColor: widget.complete ? Colors.white : null,
             onPressed: widget.busy ? null : _toggle,
             child: AnimatedRotation(
               turns: _open ? 0.125 : 0,
               duration: const Duration(milliseconds: 220),
-              child: Icon(_open ? Icons.close : Icons.apps),
+              child: Icon(
+                _open
+                    ? Icons.close
+                    : (widget.complete
+                        ? Icons.check_rounded
+                        : Icons.apps),
+              ),
             ),
           ),
         ),

@@ -652,7 +652,7 @@ class VallheimEvent(models.Model):
             )
         )
 
-    @api.depends("status", "issue_ids.state", "issue_ids.doc_kind")
+    @api.depends("status", "issue_ids.state", "issue_ids.doc_kind", "settlement_id.status")
     def _compute_pipeline(self):
         posted = self._issue_posted_states()
         for rec in self:
@@ -661,12 +661,16 @@ class VallheimEvent(models.Model):
             )[:1]
             issued_ok = bool(goods) and goods.state in posted
             returned_ok = rec.ids and rec._has_return_done()
+            settlement = rec.settlement_id[:1]
+            settlement_done = bool(settlement) and settlement.status == "finalized"
             rec.show_confirm = rec.status == "draft"
             rec.show_issue = rec.status == "confirmed" and not issued_ok
             rec.show_start = rec.status == "confirmed" and issued_ok
             rec.show_close = rec.status == "active"
             rec.show_return = rec.status == "closed" and issued_ok and not returned_ok
-            rec.show_settlement = rec.status == "closed" and returned_ok
+            rec.show_settlement = (
+                rec.status == "closed" and returned_ok and not settlement_done
+            )
             rec.enable_confirm = rec.show_confirm
             rec.enable_issue = rec.status != "draft"
             rec.enable_start = rec.show_start
@@ -683,8 +687,10 @@ class VallheimEvent(models.Model):
                 current = "close"
             elif rec.status == "closed" and not returned_ok:
                 current = "return"
-            else:
+            elif rec.status == "closed" and returned_ok and not settlement_done:
                 current = "settlement"
+            else:
+                current = None
             rec.pipeline_html = build_pipeline_html(
                 [
                     ("confirm", "Подтвердить"),
@@ -948,6 +954,10 @@ class VallheimEvent(models.Model):
             "can_edit_cash": not bool(self.cash_edit_blocked_reason()),
             "cash_edit_blocked_reason": self.cash_edit_blocked_reason() or None,
             "start_blocked_reason": self.start_blocked_reason() or None,
+            "settlement_status": (self.settlement_id[:1].status if self.settlement_id else None),
+            "settlement_finalized": bool(
+                self.settlement_id[:1] and self.settlement_id[:1].status == "finalized"
+            ),
         }
         if with_lines:
             data["shipment_plan"] = [l.api_dump() for l in self.shipment_plan_ids]

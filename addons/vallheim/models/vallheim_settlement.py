@@ -98,10 +98,19 @@ class VallheimSettlement(models.Model):
             raise UserError("Мероприятие не найдено.")
         if share_percent > 100:
             raise UserError("Доля от ТО не может превышать 100%.")
+        existing = self.search([("event_id", "=", event.id)], limit=1)
+        if existing and existing.status == "finalized":
+            dump = existing.api_dump()
+            dump["event_name"] = event.event_label()
+            dump["warning"] = None if existing.line_ids else "no_recipient"
+            return dump
         event._compute_pl()
         turnover = event.turnover or 0.0
         cash = event.cash_total or 0.0
-        goods_due = turnover * share_percent / 100.0
+        percent = share_percent
+        if existing:
+            percent = existing.share_percent or percent
+        goods_due = turnover * percent / 100.0
         rent_in_due = (event.rent_amount or 0.0) if event.rent_paid_by not in ("employee", "free") else 0.0
         director_due = goods_due + rent_in_due
         payout = cash - director_due
@@ -124,11 +133,11 @@ class VallheimSettlement(models.Model):
             "turnover_basis": turnover,
             "cash_total": cash,
             "markup_plus": event.markup_plus or 0.0,
-            "share_percent": share_percent,
+            "share_percent": percent,
             "goods_due": goods_due,
             "director_due": director_due,
             "total_payout": payout if employees else 0.0,
-            "status": "draft",
+            "status": existing.status if existing else "draft",
             "lines": lines,
             "warning": None if employees else "no_recipient",
         }
@@ -138,6 +147,7 @@ class VallheimSettlement(models.Model):
         return {
             "id": self.id,
             "event_id": self.event_id.id,
+            "event_name": self.event_id.event_label(),
             "turnover_basis": self.turnover_basis or 0.0,
             "cash_total": self.cash_total or 0.0,
             "markup_plus": self.markup_plus or 0.0,
@@ -148,6 +158,7 @@ class VallheimSettlement(models.Model):
             "status": self.status,
             "notes": self.notes or "",
             "lines": [l.api_dump() for l in self.line_ids],
+            "warning": None if self.line_ids else "no_recipient",
         }
 
 
