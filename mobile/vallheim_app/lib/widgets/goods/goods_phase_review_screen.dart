@@ -386,15 +386,24 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
     if (mounted) setState(() => _photoBytes = null);
   }
 
+  static const _localPhotoCacheMax = 12;
+
   Future<void> _setPhotoFromLineId(int lineId) async {
     if (_photoCache.containsKey(lineId)) {
-      if (mounted) setState(() => _photoBytes = _photoCache[lineId]);
+      final hit = _photoCache.remove(lineId)!;
+      _photoCache[lineId] = hit;
+      if (mounted) setState(() => _photoBytes = hit);
       return;
     }
     setState(() => _photoLoading = true);
     try {
       final bytes = await widget.api.issueLinePhoto(lineId);
-      if (bytes != null) _photoCache[lineId] = bytes;
+      if (bytes != null) {
+        _photoCache[lineId] = bytes;
+        while (_photoCache.length > _localPhotoCacheMax) {
+          _photoCache.remove(_photoCache.keys.first);
+        }
+      }
       if (mounted) setState(() => _photoBytes = bytes);
     } finally {
       if (mounted) setState(() => _photoLoading = false);
@@ -542,7 +551,13 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
     final matchOk = phase?.matchOk ?? widget.matchOk;
     final canEdit = widget.onEdit != null && !matchOk;
 
-    return Scaffold(
+    return PopScope(
+      canPop: widget.onPop == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        widget.onPop?.call();
+      },
+      child: Scaffold(
       appBar: AppBar(
         leading: widget.embedded && widget.onPop != null
             ? IconButton(
@@ -716,6 +731,7 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
             ),
         ],
       ),
+    ),
     );
   }
 }

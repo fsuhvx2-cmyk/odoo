@@ -110,7 +110,10 @@ class _EventScreenState extends State<EventScreen>
     WidgetsBinding.instance.addObserver(this);
     _load();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
-      if (!busy && mounted) unawaited(_load(quiet: true));
+      // Пока сверху открыт отпуск/касса — не дергаем event poll (меньше CPU/сети).
+      if (busy || !mounted) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      unawaited(_load(quiet: true));
     });
   }
 
