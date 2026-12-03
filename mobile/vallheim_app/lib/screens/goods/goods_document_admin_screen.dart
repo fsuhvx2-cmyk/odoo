@@ -129,23 +129,25 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
     );
   }
 
-  Future<void> _matchIssue() => runProcess(() async {
-        final raw = await widget.api.issueMatch(widget.issueId);
-        final updated = GoodsDocument.fromJson(raw);
-        setState(() => doc = updated);
-        if (!updated.issue.matchOk) {
-          throw ApiException(matchFailMessage(updated.issue.match, 'Отпуск'));
-        }
-      }, successMessage: 'Отпуск сверен');
+  Future<void> _matchIssue() async {
+    final raw = await widget.api.issueMatch(widget.issueId);
+    final updated = GoodsDocument.fromJson(raw);
+    if (!mounted) return;
+    setState(() => doc = updated);
+    if (!updated.issue.matchOk) {
+      throw ApiException(matchFailMessage(updated.issue.match, 'Отпуск'));
+    }
+  }
 
-  Future<void> _matchReceive() => runProcess(() async {
-        final raw = await widget.api.receiveMatch(widget.issueId);
-        final updated = GoodsDocument.fromJson(raw);
-        setState(() => doc = updated);
-        if (!updated.receive.matchOk) {
-          throw ApiException(matchFailMessage(updated.receive.match, 'Приёмка'));
-        }
-      }, successMessage: 'Приёмка сверена');
+  Future<void> _matchReceive() async {
+    final raw = await widget.api.receiveMatch(widget.issueId);
+    final updated = GoodsDocument.fromJson(raw);
+    if (!mounted) return;
+    setState(() => doc = updated);
+    if (!updated.receive.matchOk) {
+      throw ApiException(matchFailMessage(updated.receive.match, 'Приёмка'));
+    }
+  }
 
   Future<void> _startReceive() => runProcess(() async {
         final raw = await widget.api.receiveStart(widget.issueId);
@@ -158,18 +160,11 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
       });
 
   Future<void> _onSubmitted() async {
+    // Строки уже на сервере «на горячую»; сверка крутится на wizard.
+    // «Закрыть» → обзор со статусом сверки (без отдельного шага «отправки»).
     await loadDocument();
     if (!mounted) return;
-    setState(() {
-      _mode = _PhaseMode.review;
-    });
-    final d = doc!;
-    final match = _readyToMatch(d);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(match != null ? 'Можно сверить' : 'Сохранено'),
-      ),
-    );
+    setState(() => _mode = _PhaseMode.review);
   }
 
   Widget _buildReview({
