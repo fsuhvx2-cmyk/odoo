@@ -404,9 +404,8 @@ class _EventScreenState extends State<EventScreen>
           label: const Text('Касса'),
         ),
         OutlinedButton.icon(
-          onPressed: issue != null || _profile.canManageIssueOps
-              ? () => _openIssue(startIfMissing: _profile.canManageIssueOps)
-              : null,
+          // Открыть уже созданный документ. Старт отпуска — только FAB «Начать отпуск».
+          onPressed: issue != null ? () => _openIssue() : null,
           icon: const Icon(Icons.inventory_2_outlined, size: 18),
           label: const Text('Выдача и приёмка'),
         ),
@@ -478,25 +477,13 @@ class _EventScreenState extends State<EventScreen>
                 SectionCard(
                   title: 'Отпуск и приёмка',
                   child: iss == null
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              'Документ ещё не создан',
-                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                            ),
-                            if (_profile.canManageIssueOps) ...[
-                              const SizedBox(height: 10),
-                              FilledButton(
-                                onPressed: busy
-                                    ? null
-                                    : () => _runBusy(() => _openIssue(startIfMissing: true)),
-                                child: const Text('Начать отпуск'),
+                      ? Text(
+                          _profile.canManageIssueOps
+                              ? 'Документ ещё не создан. Старт — кнопкой «Начать отпуск» в меню действий.'
+                              : 'Документ ещё не создан',
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                color: scheme.onSurfaceVariant,
                               ),
-                            ],
-                          ],
                         )
                       : InkWell(
                           onTap: busy ? null : () => _runBusy(_openIssue),
