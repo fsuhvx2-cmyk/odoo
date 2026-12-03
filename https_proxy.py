@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import ssl
 from pathlib import Path
 
@@ -14,11 +15,24 @@ DEFAULT_KEY = ROOT / "certs" / "key.pem"
 UPSTREAM_HOST = "127.0.0.1"
 UPSTREAM_PORT = 8069
 
+_log = logging.getLogger("https_proxy")
+
 
 def set_upstream(host: str, port: int) -> None:
     global UPSTREAM_HOST, UPSTREAM_PORT
     UPSTREAM_HOST = host
     UPSTREAM_PORT = port
+
+
+async def _safe_close(writer: asyncio.StreamWriter) -> None:
+    """Close TLS/TCP without noisy APPLICATION_DATA_AFTER_CLOSE_NOTIFY."""
+    try:
+        if writer.is_closing():
+            return
+        writer.close()
+        await writer.wait_closed()
+    except (ssl.SSLError, ConnectionResetError, BrokenPipeError, OSError):
+        pass
 
 
 async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -29,14 +43,10 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
                 break
             writer.write(data)
             await writer.drain()
-    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError, ssl.SSLError):
         pass
     finally:
-        try:
-            writer.close()
-            await writer.wait_closed()
-        except Exception:
-            pass
+        await _safe_close(writer)
 
 
 def _inject_forwarded(headers_blob: bytes, peer: str) -> bytes:
@@ -76,6 +86,32 @@ def _inject_forwarded(headers_blob: bytes, peer: str) -> bytes:
     return new_head + b"\r\n\r\n" + rest
 
 
+async def _send_upstream_down(client_writer: asyncio.StreamWriter) -> None:
+    """Odoo not listening → real HTTP 502 (not empty TLS close / Firefox NS_ERROR)."""
+    body = (
+        b"Bad Gateway: Odoo is not reachable on "
+        + f"{UPSTREAM_HOST}:{UPSTREAM_PORT}".encode()
+        + b". Start Odoo (./start.sh up) and retry.\n"
+    )
+    resp = (
+        b"HTTP/1.1 502 Bad Gateway\r\n"
+        b"Content-Type: text/plain; charset=utf-8\r\n"
+        b"Content-Length: "
+        + str(len(body)).encode()
+        + b"\r\n"
+        b"Connection: close\r\n"
+        b"Cache-Control: no-store\r\n"
+        b"\r\n"
+        + body
+    )
+    try:
+        client_writer.write(resp)
+        await client_writer.drain()
+    except (ConnectionResetError, BrokenPipeError, ssl.SSLError, OSError):
+        pass
+    await _safe_close(client_writer)
+
+
 async def _handle(client_reader: asyncio.StreamReader, client_writer: asyncio.StreamWriter) -> None:
     peer = "unknown"
     try:
@@ -89,15 +125,15 @@ async def _handle(client_reader: asyncio.StreamReader, client_writer: asyncio.St
         upstream_reader, upstream_writer = await asyncio.open_connection(
             UPSTREAM_HOST, UPSTREAM_PORT
         )
-    except OSError:
-        client_writer.close()
-        await client_writer.wait_closed()
+    except OSError as exc:
+        _log.warning("upstream %s:%s refused (%s) peer=%s", UPSTREAM_HOST, UPSTREAM_PORT, exc, peer)
+        await _send_upstream_down(client_writer)
         return
 
     async def client_to_upstream() -> None:
         first = await client_reader.read(65536)
         if not first:
-            upstream_writer.close()
+            await _safe_close(upstream_writer)
             return
         first = _inject_forwarded(first, peer)
         upstream_writer.write(first)
@@ -107,10 +143,19 @@ async def _handle(client_reader: asyncio.StreamReader, client_writer: asyncio.St
     async def upstream_to_client() -> None:
         await _pipe(upstream_reader, client_writer)
 
-    await asyncio.gather(client_to_upstream(), upstream_to_client())
+    try:
+        await asyncio.gather(client_to_upstream(), upstream_to_client())
+    except Exception:
+        _log.exception("proxy stream failed peer=%s", peer)
+        await _safe_close(client_writer)
+        await _safe_close(upstream_writer)
 
 
 async def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8443)
