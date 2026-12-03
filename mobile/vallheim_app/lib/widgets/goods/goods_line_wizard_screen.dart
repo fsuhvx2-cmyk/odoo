@@ -229,29 +229,65 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
 
   List<GoodsLineSummaryRow> _confirmedRows() {
     final live = _liveMatch;
-    final rows = <GoodsLineSummaryRow>[];
+    final comparing = _peerLines.isNotEmpty || _matchRows.isNotEmpty || _matchOk;
+    final matchedRows = <GoodsLineSummaryRow>[];
+    final unmatchedRows = <GoodsLineSummaryRow>[];
+
     for (var i = 0; i < _lines.length; i++) {
       final e = _lines[i];
-      final matched = live.ownMatched[i];
+      final matched = live.ownMatched[i] || _matchOk;
       final peerId = live.peerLineIdByOwnIndex[i];
-      rows.add(
-        GoodsLineSummaryRow(
-          name: plainProductName(e.productName, productId: e.productId),
-          grams: toGramsInt(e.qty),
-          productId: e.productId,
-          matched: matched || _matchOk,
-          // Фото: у сотрудника — своё; у склада — фото пары сотрудника.
-          photoLineId: widget.isEmployee ? e.id : (peerId ?? e.id),
-          empLineId: peerId,
-        ),
+      final row = GoodsLineSummaryRow(
+        name: plainProductName(e.productName, productId: e.productId),
+        grams: toGramsInt(e.qty),
+        productId: e.productId,
+        matched: matched,
+        unmatched: comparing && !matched,
+        note: comparing && !matched
+            ? (widget.isEmployee ? 'нет у склада' : 'нет у сотрудника')
+            : null,
+        photoLineId: widget.isEmployee ? e.id : (peerId ?? e.id),
+        empLineId: peerId,
+        ownIndex: i,
       );
+      if (matched || !comparing) {
+        matchedRows.add(row);
+      } else {
+        unmatchedRows.add(row);
+      }
     }
-    if (_matchOk || _matchRows.isEmpty) return rows;
-    for (final row in _matchRows) {
-      if ('${row['status']}' == 'ok') continue;
-      rows.add(_unmatchedSummaryRow(row));
+
+    // Лишние строки второй стороны — красным снизу.
+    if (comparing) {
+      for (var j = 0; j < _peerLines.length; j++) {
+        if (live.peerMatched[j]) continue;
+        final p = _peerLines[j];
+        unmatchedRows.add(
+          GoodsLineSummaryRow(
+            name: plainProductName(
+              '${p['product_name'] ?? ''}',
+              productId: p['product_id'] as int?,
+            ),
+            grams: toGramsInt((p['qty'] as num?)?.toDouble() ?? 0),
+            productId: p['product_id'] as int?,
+            unmatched: true,
+            note: widget.isEmployee ? 'нет у меня' : 'нет у склада',
+            photoLineId: p['id'] as int?,
+            empLineId: widget.isEmployee ? null : p['id'] as int?,
+          ),
+        );
+      }
     }
-    return rows;
+
+    // Серверные расхождения (если live ещё не покрыл).
+    if (!_matchOk && _matchRows.isNotEmpty) {
+      for (final row in _matchRows) {
+        if ('${row['status']}' == 'ok') continue;
+        unmatchedRows.add(_unmatchedSummaryRow(row));
+      }
+    }
+
+    return [...matchedRows, ...unmatchedRows];
   }
 
   GoodsLineSummaryRow _unmatchedSummaryRow(Map<String, dynamic> row) {
@@ -397,27 +433,40 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     return true;
   }
 
-  Future<void> _openPhotoViewer(int index) async {
-    final rows = _confirmedRows().where((r) => !r.unmatched).toList();
-    if (rows.isEmpty) return;
-    // Индекс среди «своих» строк (красные сверки в конец — в просмотр не тащим).
-    var ownIndex = index;
-    if (index >= _lines.length) {
-      ownIndex = 0;
+  Future<void> _openPhotoViewer({int? ownIndex, GoodsLineSummaryRow? single}) async {
+    if (single != null && single.ownIndex == null) {
+      if (!mounted) return;
+      await GoodsLinePhotoViewer.open(
+        context,
+        items: [
+          GoodsLinePhotoItem(
+            name: single.name,
+            grams: single.grams,
+            photoLineId: single.photoLineId ?? single.empLineId,
+            matched: false,
+          ),
+        ],
+        initialIndex: 0,
+        api: widget.api,
+      );
+      return;
     }
+
+    if (_lines.isEmpty) return;
+    final live = _liveMatch;
     final items = <GoodsLinePhotoItem>[];
     for (var i = 0; i < _lines.length; i++) {
       final e = _lines[i];
-      final row = i < rows.length ? rows[i] : null;
       Uint8List? local;
       if (e.localKey != null) local = _pendingPhotos[e.localKey!];
+      final peerId = live.peerLineIdByOwnIndex[i];
       items.add(
         GoodsLinePhotoItem(
           name: plainProductName(e.productName, productId: e.productId),
           grams: toGramsInt(e.qty),
-          photoLineId: row?.photoLineId ?? (widget.isEmployee ? e.id : row?.empLineId),
+          photoLineId: widget.isEmployee ? e.id : (peerId ?? e.id),
           localPhoto: widget.isEmployee ? local : null,
-          matched: row?.matched ?? false,
+          matched: live.ownMatched[i] || _matchOk,
         ),
       );
     }
@@ -425,7 +474,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     await GoodsLinePhotoViewer.open(
       context,
       items: items,
-      initialIndex: ownIndex.clamp(0, items.length - 1),
+      initialIndex: (ownIndex ?? 0).clamp(0, items.length - 1),
       api: widget.api,
     );
   }
@@ -433,25 +482,25 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   Future<void> _onRowTap(int index) async {
     final rows = _confirmedRows();
     if (index < 0 || index >= rows.length) return;
-    if (rows[index].unmatched) {
-      // Красная — всё равно откроем просмотр ближайшей своей / с нуля.
-      await _openPhotoViewer(0);
+    final row = rows[index];
+    if (row.ownIndex == null) {
+      await _openPhotoViewer(single: row);
       return;
     }
-    await _openPhotoViewer(index);
+    await _openPhotoViewer(ownIndex: row.ownIndex);
   }
 
   Future<void> _startEdit(int index) async {
     final rows = _confirmedRows();
     if (index < 0 || index >= rows.length) return;
-    if (rows[index].unmatched) return;
-    if (index >= _lines.length) return;
+    final ownIdx = rows[index].ownIndex;
+    if (ownIdx == null || ownIdx >= _lines.length) return;
     if (_matchOk) return;
-    if (_editIndex == index) return;
+    if (_editIndex == ownIdx) return;
     if (!await _ensureCanLeaveForm()) return;
     if (!mounted) return;
-    setState(() => _editIndex = index);
-    _loadLineIntoForm(_lines[index]);
+    setState(() => _editIndex = ownIdx);
+    _loadLineIntoForm(_lines[ownIdx]);
   }
 
   int? _resolveProductId(String name) {
@@ -1096,13 +1145,18 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Widget _linesTableArea(List<GoodsLineSummaryRow> rows, {int flex = 1}) {
+    final selectedDisplay = _editIndex == null
+        ? null
+        : rows.indexWhere((r) => r.ownIndex == _editIndex);
     return Expanded(
       flex: flex,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
         child: GoodsLinesTable(
           rows: rows,
-          selectedIndex: _editIndex,
+          selectedIndex: selectedDisplay != null && selectedDisplay >= 0
+              ? selectedDisplay
+              : null,
           onRowTap: _onRowTap,
           onRowLongPress: _matchOk ? null : _startEdit,
           compact: true,

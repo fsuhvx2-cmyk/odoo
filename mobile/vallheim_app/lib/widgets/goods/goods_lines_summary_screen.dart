@@ -16,6 +16,7 @@ class GoodsLineSummaryRow {
     this.empGrams,
     this.empLineId,
     this.photoLineId,
+    this.ownIndex,
   });
 
   final String name;
@@ -32,6 +33,8 @@ class GoodsLineSummaryRow {
   final int? empLineId;
   /// Откуда грузить фото в просмотрщике (обычно строка сотрудника).
   final int? photoLineId;
+  /// Индекс в своём списке строк (null = чужая «лишняя» строка снизу).
+  final int? ownIndex;
 }
 
 class GoodsLinesSummaryScreen extends StatelessWidget {

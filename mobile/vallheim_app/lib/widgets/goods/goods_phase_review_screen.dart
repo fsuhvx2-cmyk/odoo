@@ -199,30 +199,65 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
         ? (phase?.adminLines ?? [])
         : (phase?.empLines ?? []);
     final live = GoodsLiveMatch.compute(own: _ownLines, peer: peer);
-    final own = <GoodsLineSummaryRow>[];
+    final comparing = peer.isNotEmpty || (phase?.match.isNotEmpty ?? false) || (phase?.matchOk ?? false);
+    final matchedRows = <GoodsLineSummaryRow>[];
+    final unmatchedRows = <GoodsLineSummaryRow>[];
+
     for (var i = 0; i < _ownLines.length; i++) {
       final l = _ownLines[i];
       final peerId = live.peerLineIdByOwnIndex[i];
-      own.add(
-        GoodsLineSummaryRow(
-          name: plainProductName(
-            '${l['product_name'] ?? ''}',
-            productId: l['product_id'] as int?,
-          ),
-          grams: toGramsInt((l['qty'] as num?)?.toDouble() ?? 0),
+      final matched = live.ownMatched[i] || (phase?.matchOk ?? false);
+      final row = GoodsLineSummaryRow(
+        name: plainProductName(
+          '${l['product_name'] ?? ''}',
           productId: l['product_id'] as int?,
-          matched: live.ownMatched[i] || (phase?.matchOk ?? false),
-          empLineId: peerId,
-          photoLineId: widget.isEmployee ? l['id'] as int? : peerId,
         ),
+        grams: toGramsInt((l['qty'] as num?)?.toDouble() ?? 0),
+        productId: l['product_id'] as int?,
+        matched: matched,
+        unmatched: comparing && !matched,
+        note: comparing && !matched
+            ? (widget.isEmployee ? 'нет у склада' : 'нет у сотрудника')
+            : null,
+        empLineId: peerId,
+        photoLineId: widget.isEmployee ? l['id'] as int? : peerId,
+        ownIndex: i,
       );
+      if (matched || !comparing) {
+        matchedRows.add(row);
+      } else {
+        unmatchedRows.add(row);
+      }
     }
-    if (phase == null || phase.matchOk || phase.match.isEmpty) return own;
-    for (final row in phase.match) {
-      if ('${row['status']}' == 'ok') continue;
-      own.add(_unmatchedRow(row));
+
+    if (comparing) {
+      for (var j = 0; j < peer.length; j++) {
+        if (live.peerMatched[j]) continue;
+        final p = peer[j];
+        unmatchedRows.add(
+          GoodsLineSummaryRow(
+            name: plainProductName(
+              '${p['product_name'] ?? ''}',
+              productId: p['product_id'] as int?,
+            ),
+            grams: toGramsInt((p['qty'] as num?)?.toDouble() ?? 0),
+            productId: p['product_id'] as int?,
+            unmatched: true,
+            note: widget.isEmployee ? 'нет у меня' : 'нет у склада',
+            photoLineId: p['id'] as int?,
+            empLineId: widget.isEmployee ? null : p['id'] as int?,
+          ),
+        );
+      }
     }
-    return own;
+
+    if (phase != null && !phase.matchOk && phase.match.isNotEmpty) {
+      for (final row in phase.match) {
+        if ('${row['status']}' == 'ok') continue;
+        unmatchedRows.add(_unmatchedRow(row));
+      }
+    }
+    return [...matchedRows, ...unmatchedRows];
   }
 
   GoodsLineSummaryRow _unmatchedRow(Map<String, dynamic> row) {
@@ -591,7 +626,26 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
                       selectedIndex: rows.isEmpty ? null : _selectedIndex,
                       onRowTap: (i) {
                         unawaited(_selectIndex(i));
-                        if (i < _ownLines.length) unawaited(_openPhotoViewer(i));
+                        final row = rows[i];
+                        final ownIdx = row.ownIndex;
+                        if (ownIdx != null) {
+                          unawaited(_openPhotoViewer(ownIdx));
+                        } else {
+                          unawaited(
+                            GoodsLinePhotoViewer.open(
+                              context,
+                              items: [
+                                GoodsLinePhotoItem(
+                                  name: row.name,
+                                  grams: row.grams,
+                                  photoLineId: row.photoLineId ?? row.empLineId,
+                                ),
+                              ],
+                              initialIndex: 0,
+                              api: widget.api,
+                            ),
+                          );
+                        }
                       },
                       compact: true,
                     ),
