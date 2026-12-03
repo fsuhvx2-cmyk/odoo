@@ -1078,8 +1078,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Widget _employeeCameraArea() {
-    // Камера отдельно от FAB: на web HtmlElementView плохо живёт под лишними
-    // перестроениями Stack; кнопки — поверх через Positioned.
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
