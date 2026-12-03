@@ -103,6 +103,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   bool _matching = false;
   /// Пока идёт push — новые confirm/фото ставим в очередь, не теряем.
   bool _pushQueued = false;
+  bool _confirming = false;
   Timer? _photoHotSaveTimer;
   Timer? _peerPollTimer;
 
@@ -115,7 +116,8 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   @override
   void initState() {
     super.initState();
-    _pendingPhotos = Map.from(widget.pendingPhotos);
+    // Та же Map, что у родителя — фото не теряются при dispose wizard.
+    _pendingPhotos = widget.pendingPhotos;
     // Только валидные строки с сервера; пустые/мусорные карты не показываем как «поз. 1».
     _lines = widget.initialLines
         .map(_GoodsLineEntry.fromMap)
@@ -162,7 +164,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   void _markDirty() {
-    _photoHotSaveTimer?.cancel();
+    // Не отменяем photo hot-save: иначе правка имени/веса сбрасывает автосохранение фото.
     if (!_formDirty) setState(() => _formDirty = true);
   }
 
@@ -641,12 +643,16 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       }
       final sid = match['id'] as int?;
       if (sid != null) used.add(sid);
+      final hasPhoto = match['has_photo'] == true || local.hasPhoto;
       if (sid != null &&
           local.localKey != null &&
           _pendingPhotos.containsKey(local.localKey)) {
         // Кэш превью на клиенте; на сервер фото уже ушло в payload (если было).
         widget.api.putLinePhoto(sid, _pendingPhotos[local.localKey!]!);
-        _pendingPhotos.remove(local.localKey);
+        // Байт не дропаем, пока сервер не подтвердил has_photo.
+        if (match['has_photo'] == true) {
+          _pendingPhotos.remove(local.localKey);
+        }
       }
       updated.add(
         _GoodsLineEntry(
@@ -654,9 +660,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
           productId: match['product_id'] as int?,
           productName: '${match['product_name'] ?? local.productName}',
           qty: (match['qty'] as num?)?.toDouble() ?? local.qty,
-          hasPhoto: match['has_photo'] == true || local.hasPhoto,
+          hasPhoto: hasPhoto,
           writeDate: '${match['write_date'] ?? ''}',
-          localKey: null,
+          localKey: match['has_photo'] == true ? null : local.localKey,
+          photoFilename: local.photoFilename,
         ),
       );
     }
@@ -716,18 +723,43 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       return false;
     } finally {
       if (mounted) setState(() => _saving = false);
-      if (ok && _pushQueued && mounted && _editable) {
+      final queued = _pushQueued;
+      if (queued && mounted && _editable) {
         _pushQueued = false;
-        unawaited(_pushLinesToServer());
-      } else {
-        _pushQueued = false;
+        if (ok) {
+          unawaited(_pushLinesToServer());
+        } else {
+          // Не теряем очередь при ошибке — повтор с backoff.
+          _pushQueued = true;
+          unawaited(Future<void>.delayed(const Duration(milliseconds: 800), () {
+            if (mounted && _editable && _pushQueued) {
+              unawaited(_pushLinesToServer());
+            }
+          }));
+        }
       }
     }
   }
 
+  /// Дождаться текущего push и отправить всё несохранённое.
+  Future<bool> _flushLinesToServer() async {
+    for (var i = 0; i < 60 && _saving; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!mounted) return false;
+    if (_lines.isEmpty) return true;
+    if (!_hasUnsavedChanges && !_pushQueued) return true;
+    _pushQueued = false;
+    final ok = await _pushLinesToServer();
+    if (!ok) return false;
+    for (var i = 0; i < 30 && (_saving || _pushQueued); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return !_hasUnsavedChanges && !_pushQueued && !_saving;
+  }
+
   void _applyPhaseMatch(GoodsDocument doc) {
     final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
-    final prevState = _docState;
     _matchOk = phase.matchOk;
     _matchRows = [...phase.match];
     _docState = doc.state;
@@ -735,24 +767,18 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     _peerLines = widget.isEmployee
         ? [...phase.adminLines]
         : [...phase.empLines];
-    // Сотрудник: после сверки директором уходим на review (не пустой hub).
-    // Директор сам уходит через кнопку «Сверить» → onSaved.
-    final leftDraft = widget.phase == 'issue'
-        ? (prevState == 'draft' && _docState != 'draft')
-        : (prevState == 'return_draft' && _docState != 'return_draft');
-    if (leftDraft &&
-        widget.isEmployee &&
-        widget.embedded &&
-        widget.onSaved != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(widget.onSaved!.call());
-      });
+  }
+
+  bool _leavesDraft(String nextState) {
+    if (widget.phase == 'issue') {
+      return _docState == 'draft' && nextState != 'draft';
     }
+    return _docState == 'return_draft' && nextState != 'return_draft';
   }
 
   /// Серверная сверка — только по явной кнопке директора/склада.
   Future<void> _runMatchNow() async {
-    if (widget.isEmployee || _matching || _saving || !_editable) return;
+    if (widget.isEmployee || _matching || !_editable) return;
     if (_lines.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Сначала внесите свои строки')),
@@ -765,6 +791,16 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       );
       return;
     }
+    // Сначала все локальные строки на сервер — иначе сверка/review их сотрёт.
+    if (!await _flushLinesToServer()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось сохранить строки перед сверкой')),
+        );
+      }
+      return;
+    }
+    if (!mounted || !_editable) return;
     setState(() => _matching = true);
     try {
       final Map<String, dynamic> raw;
@@ -810,7 +846,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Future<void> _pollPeerAndMaybeMatch() async {
-    if (_saving || _matching) return;
+    if (_saving || _matching || _confirming) return;
     try {
       final raw = await widget.api.issueGet(widget.issueId);
       if (!mounted) return;
@@ -825,8 +861,21 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
           .join(';');
       final stateChanged = doc.state != _docState;
       final matchChanged = phase.matchOk != _matchOk;
-      if (prevFp != nextFp || matchChanged || stateChanged || phase.match.isNotEmpty) {
-        setState(() => _applyPhaseMatch(doc));
+      if (!(prevFp != nextFp || matchChanged || stateChanged || phase.match.isNotEmpty)) {
+        return;
+      }
+      // Перед уходом из черновика — слить локальные строки/фото, пока ещё можно писать.
+      final leaving = _leavesDraft(doc.state);
+      if (leaving && widget.isEmployee) {
+        await _flushLinesToServer();
+        if (!mounted) return;
+      }
+      setState(() => _applyPhaseMatch(doc));
+      if (leaving &&
+          widget.isEmployee &&
+          widget.embedded &&
+          widget.onSaved != null) {
+        await widget.onSaved!.call();
       }
     } catch (_) {}
   }
@@ -905,13 +954,12 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
 
   Future<void> _persist() async {
     if (_saving) return;
-    // Строки уже уходят на сервер галочкой. «Закрыть» — выйти с экрана.
-    if (_hasUnsavedChanges || (_formDirty && _hasDraftInput && _isDraftValid)) {
+    if (_formDirty && _hasDraftInput && _isDraftValid) {
       if (!await _prepareForSend()) return;
-      if (_lines.isNotEmpty) {
-        final ok = await _pushLinesToServer();
-        if (!ok || !mounted) return;
-      }
+    }
+    if (_lines.isNotEmpty) {
+      final ok = await _flushLinesToServer();
+      if (!ok || !mounted) return;
     }
     if (!mounted) return;
     if (widget.embedded) {
@@ -956,29 +1004,65 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     }
   }
 
-  Future<void> _handleBack() async {
-    if (_hasUnsavedChanges || (_formDirty && _hasDraftInput)) {
-      final leave = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Есть незафиксированные правки'),
-          content: Text(
-            'Подтверждённые строки и фото уже на сервере. '
-            'Черновик в форме пропадёт без $_persistButtonQuote.',
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Остаться')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Выйти')),
-          ],
-        ),
-      );
-      if (leave != true || !mounted) return;
-    }
+  Future<void> _leaveScreen() async {
     if (widget.onPop != null) {
       widget.onPop!();
     } else {
       Navigator.maybePop(context);
     }
+  }
+
+  Future<void> _handleBack() async {
+    // Сначала пытаемся сохранить подтверждённые строки/фото.
+    if (_saving || _pushQueued || _hasUnsavedChanges) {
+      final ok = await _flushLinesToServer();
+      if (!ok && mounted) {
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Не сохранено на сервер'),
+            content: const Text(
+              'Строки или фото ещё не ушли на сервер. '
+              'Выйти и потерять несохранённое?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Остаться'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Выйти'),
+              ),
+            ],
+          ),
+        );
+        if (leave != true || !mounted) return;
+      }
+    } else if (_formDirty && _hasDraftInput) {
+      final leave = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Черновик в форме'),
+          content: Text(
+            'Текущая незавершённая строка не сохранена. '
+            'Подтверждённые позиции уже на сервере. Выйти без $_persistButtonQuote?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Остаться'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Выйти'),
+            ),
+          ],
+        ),
+      );
+      if (leave != true || !mounted) return;
+    }
+    await _leaveScreen();
   }
 
   Widget _totalBar(BuildContext context) {
@@ -1024,15 +1108,20 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Future<void> _confirmLine() async {
-    if (!_editable) return;
+    if (!_editable || _confirming) return;
+    _confirming = true;
     _photoHotSaveTimer?.cancel();
-    // Сначала фиксируем строку локально, даже если push ещё идёт —
-    // очередь в _pushLinesToServer отправит уже полный список.
-    final ok = _isEditing ? await _saveEditedLine() : await _addLine();
-    if (!ok || !mounted) return;
-    // Live: строка сразу на сервере — вторая сторона видит в таблице.
-    // Без SnackBar: на web он дергает Scaffold и сбрасывает HtmlElementView камеры.
-    await _pushLinesToServer();
+    try {
+      // Сначала фиксируем строку локально, даже если push ещё идёт —
+      // очередь в _pushLinesToServer отправит уже полный список.
+      final ok = _isEditing ? await _saveEditedLine() : await _addLine();
+      if (!ok || !mounted) return;
+      // Live: строка сразу на сервере — вторая сторона видит в таблице.
+      // Без SnackBar: на web он дергает Scaffold и сбрасывает HtmlElementView камеры.
+      await _pushLinesToServer();
+    } finally {
+      _confirming = false;
+    }
   }
 
   void _onPhotoChanged(Uint8List? bytes) {
@@ -1302,12 +1391,18 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     final matchedCount = live.ownMatched.where((m) => m).length;
     final posted = !_editable;
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        await _handleBack();
+      },
+      child: Scaffold(
       appBar: AppBar(
         leading: widget.embedded
             ? IconButton(
                 icon: const Icon(Icons.arrow_back),
-                onPressed: _saving ? null : _handleBack,
+                onPressed: _saving || _matching ? null : _handleBack,
               )
             : null,
         title: Text(
@@ -1379,6 +1474,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
           ],
         ],
       ),
+    ),
     );
   }
 }

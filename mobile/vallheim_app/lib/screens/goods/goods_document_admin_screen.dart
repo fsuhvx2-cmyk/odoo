@@ -83,14 +83,19 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
         phase.matchOk;
   }
 
-  void _backToHub() {
+  Future<void> _backToHub() async {
+    // Подтянуть свежие строки — иначе повторный вход в wizard сотрёт сервер stale-снимком.
+    await loadDocument();
+    if (!mounted) return;
     setState(() {
       _phase = null;
       _mode = _PhaseMode.hub;
     });
   }
 
-  void _openPhase(String apiPhase) {
+  Future<void> _openPhase(String apiPhase) async {
+    await loadDocument();
+    if (!mounted || doc == null) return;
     final d = doc!;
     final phase = _phaseData(d, apiPhase);
     final canEdit = phase.canEditAdmin;
