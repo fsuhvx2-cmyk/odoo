@@ -76,7 +76,8 @@ class GoodsLineWizardScreen extends StatefulWidget {
   State<GoodsLineWizardScreen> createState() => _GoodsLineWizardScreenState();
 }
 
-class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
+class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
+    with WidgetsBindingObserver {
   late List<_GoodsLineEntry> _lines;
   late List<_GoodsLineEntry> _initialSnapshot;
   late Map<String, Uint8List> _pendingPhotos;
@@ -116,6 +117,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Та же Map, что у родителя — фото не теряются при dispose wizard.
     _pendingPhotos = widget.pendingPhotos;
     // Только валидные строки с сервера; пустые/мусорные карты не показываем как «поз. 1».
@@ -156,11 +158,35 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _photoHotSaveTimer?.cancel();
     _peerPollTimer?.cancel();
     _nameCtrl.dispose();
     _qtyCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Остановка/сворачивание Flutter (и рестарт Odoo с потерей сети):
+    // успеть слить подтверждённые строки и валидный черновик на сервер.
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      unawaited(_flushOnAppPause());
+    }
+  }
+
+  Future<void> _flushOnAppPause() async {
+    if (!mounted || !_editable) return;
+    _photoHotSaveTimer?.cancel();
+    if (_formDirty && _hasDraftInput && _isDraftValid && !_confirming) {
+      await _confirmLine();
+      return;
+    }
+    if (_saving || _pushQueued || _hasUnsavedChanges) {
+      await _flushLinesToServer();
+    }
   }
 
   void _markDirty() {
@@ -1132,7 +1158,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       if (bytes != null) {
         _photoFilename = 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
         _localKey ??= 'local_${DateTime.now().millisecondsSinceEpoch}';
+        // Сразу в shared pending — не только после галочки (меньше потерь при kill).
+        _pendingPhotos[_localKey!] = bytes;
       } else {
+        if (_localKey != null) _pendingPhotos.remove(_localKey);
         _photoFilename = null;
       }
     });
