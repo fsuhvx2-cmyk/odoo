@@ -501,6 +501,32 @@ class VallheimMobileApi(models.AbstractModel):
         return self.env["vallheim.settlement"].api_preview(event.id, percent)
 
     @api.model
+    def settlement_finalize(self, event_id, share_percent=None):
+        """Создать/обновить draft расчёта и зафиксировать."""
+        self._assert_director()
+        event = self._event(event_id, "write")
+        if event.status != "closed":
+            raise UserError("Расчёт доступен после закрытия мероприятия.")
+        if not event._has_return_done():
+            raise UserError("Сначала завершите приёмку товара.")
+        Settlement = self.env["vallheim.settlement"]
+        settlement = Settlement.search([("event_id", "=", event.id)], limit=1)
+        percent = share_percent if share_percent is not None else (event.goods_share_percent or 60.0)
+        if not settlement:
+            settlement = Settlement.create(
+                {
+                    "event_id": event.id,
+                    "share_percent": percent,
+                }
+            )
+        elif settlement.status != "finalized":
+            settlement.share_percent = percent
+        if settlement.status != "finalized":
+            settlement._rebuild_lines()
+            settlement.action_finalize()
+        return settlement.api_dump()
+
+    @api.model
     def product_search(self, query="", limit=30):
         domain = [("sale_ok", "=", True)]
         if query:

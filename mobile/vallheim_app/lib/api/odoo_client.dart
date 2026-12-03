@@ -260,6 +260,11 @@ class VallheimApi {
   Future<Map<String, dynamic>> settlement(int eventId) async =>
       Map<String, dynamic>.from(await client.call('settlement_preview', [eventId]));
 
+  Future<Map<String, dynamic>> settlementFinalize(int eventId) async =>
+      Map<String, dynamic>.from(
+        await client.call('settlement_finalize', [eventId]),
+      );
+
   Future<List<Map<String, dynamic>>> productSearch(String q) async {
     final raw = await client.call('product_search', [q]);
     return (raw as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();

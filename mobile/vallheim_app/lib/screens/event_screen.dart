@@ -69,6 +69,7 @@ class _EventScreenState extends State<EventScreen>
       issueMap?['qty_issue_emp'],
       d['cash_total'],
       d['return_expected'],
+      d['settlement_status'],
     ].join('|');
   }
 
@@ -236,13 +237,15 @@ class _EventScreenState extends State<EventScreen>
       required bool enabled,
       required Future<void> Function() onRun,
       bool emphasized = false,
+      bool done = false,
     }) {
       actions.add(
         ActionSpeedDialItem(
           intervalStart: step,
           icon: icon,
           label: label,
-          emphasized: emphasized,
+          emphasized: emphasized && !done,
+          done: done,
           onPressed: !enabled || busy
               ? null
               : () => _runBusy(() async {
@@ -254,11 +257,13 @@ class _EventScreenState extends State<EventScreen>
     }
 
     if (_profile.canManageEventPipeline) {
+      final confirmDone = p.stepDone('confirm');
       add(
         icon: Icons.check_circle_outline,
-        label: 'Подтвердить',
+        label: confirmDone ? 'Подтверждено ✓' : 'Подтвердить',
         enabled: p.showConfirm,
         emphasized: p.showConfirm,
+        done: confirmDone,
         onRun: () async {
           final d = await widget.api.eventConfirm(widget.eventId);
           await _reloadFrom(d);
@@ -267,22 +272,26 @@ class _EventScreenState extends State<EventScreen>
     }
 
     if (_profile.canManageIssueOps) {
+      final issueDone = p.stepDone('issue');
       add(
         icon: Icons.local_shipping_outlined,
-        label: 'Начать отпуск',
+        label: issueDone ? 'Отпуск ✓' : 'Начать отпуск',
         enabled: p.showIssue,
         emphasized: p.showIssue,
+        done: issueDone,
         onRun: () => _openIssue(startIfMissing: true),
       );
     }
 
     if (_profile.canManageEventPipeline) {
+      final startDone = p.stepDone('start');
       add(
         icon: Icons.play_arrow_rounded,
-        label: 'Идёт',
+        label: startDone ? 'Идёт ✓' : 'Идёт',
         // Кнопка доступна и при блоке — покажем причину с сервера, а не «молча серая».
         enabled: p.showStart || (p.status == 'confirmed' && !busy),
         emphasized: p.showStart,
+        done: startDone,
         onRun: () async {
           // Подтянуть свежий блокер (после сверки отпуска).
           final fresh = await widget.api.eventGet(widget.eventId);
@@ -297,11 +306,13 @@ class _EventScreenState extends State<EventScreen>
           await _reloadFrom(d);
         },
       );
+      final closeDone = p.stepDone('close');
       add(
         icon: Icons.stop_circle_outlined,
-        label: 'Закрыть',
+        label: closeDone ? 'Закрыто ✓' : 'Закрыть',
         enabled: p.showClose,
         emphasized: p.showClose,
+        done: closeDone,
         onRun: () async {
           final cashTotal = (data?['cash_total'] as num?)?.toDouble() ??
               (((data?['amount_cash'] as num?)?.toDouble() ?? 0) +
@@ -336,21 +347,26 @@ class _EventScreenState extends State<EventScreen>
     }
 
     if (_profile.canManageIssueOps) {
+      final returnDone = p.stepDone('return');
       add(
         icon: Icons.assignment_return_outlined,
-        label: 'Приёмка товара',
+        label: returnDone ? 'Приёмка ✓' : 'Приёмка товара',
         enabled: p.showReturn,
         emphasized: p.showReturn,
+        done: returnDone,
         onRun: _startReturn,
       );
     }
 
     if (_profile.canManageEventPipeline) {
+      final settlementDone = p.stepDone('settlement');
       add(
         icon: Icons.payments_outlined,
-        label: 'Расчёт с получателем',
-        enabled: p.showSettlement,
+        label: settlementDone ? 'Расчёт ✓' : 'Расчёт с получателем',
+        // После фиксации — открыть просмотр; до — провести расчёт.
+        enabled: p.showSettlement || settlementDone,
         emphasized: p.showSettlement,
+        done: settlementDone,
         onRun: _openSettlement,
       );
     }
@@ -556,7 +572,11 @@ class _EventScreenState extends State<EventScreen>
             Positioned(
               right: 16,
               bottom: 16,
-              child: ActionSpeedDial(actions: fabActions, busy: busy),
+              child: ActionSpeedDial(
+                actions: fabActions,
+                busy: busy,
+                complete: p.pipelineComplete,
+              ),
             ),
         ],
       ),
