@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../api/odoo_client.dart';
@@ -32,11 +34,14 @@ class EventScreen extends StatefulWidget {
   State<EventScreen> createState() => _EventScreenState();
 }
 
-class _EventScreenState extends State<EventScreen> with ProcessScreenMixin {
+class _EventScreenState extends State<EventScreen>
+    with ProcessScreenMixin, WidgetsBindingObserver {
   Map<String, dynamic>? data;
   bool loading = true;
   bool busy = false;
   String? error;
+  Timer? _pollTimer;
+  String _fingerprint = '';
 
   late final AppProfile _profile =
       widget.profile ?? AppProfile.fromRoles(widget.roles);
@@ -48,29 +53,85 @@ class _EventScreenState extends State<EventScreen> with ProcessScreenMixin {
 
   bool get _canCash => data?['can_edit_cash'] == true;
 
-  Future<void> _load() async {
-    setState(() {
-      loading = true;
-      error = null;
-    });
+  String _fp(Map<String, dynamic> d) {
+    final iss = d['issue'];
+    final issueMap = iss is Map ? Map<String, dynamic>.from(iss) : null;
+    return [
+      d['status'],
+      d['write_date'],
+      d['shipment_posted_at'],
+      d['start_blocked_reason'],
+      issueMap?['id'],
+      issueMap?['state'],
+      issueMap?['write_date'],
+      issueMap?['issue_match_ok'],
+      issueMap?['qty_issue_admin'],
+      issueMap?['qty_issue_emp'],
+      d['cash_total'],
+      d['return_expected'],
+    ].join('|');
+  }
+
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
     try {
       final d = await widget.api.eventGet(widget.eventId);
-      setState(() => data = d);
+      if (!mounted) return;
+      final next = _fp(d);
+      if (quiet && next == _fingerprint && data != null) return;
+      setState(() {
+        data = d;
+        _fingerprint = next;
+        if (!quiet) loading = false;
+      });
     } on ApiException catch (e) {
-      setState(() => error = e.message);
-    } finally {
-      if (mounted) setState(() => loading = false);
+      if (!mounted) return;
+      if (!quiet) {
+        setState(() {
+          error = e.message;
+          loading = false;
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (!quiet) setState(() => loading = false);
     }
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
+      if (!busy && mounted) unawaited(_load(quiet: true));
+    });
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_load(quiet: true));
+    }
   }
 
   Future<void> _reloadFrom(Map<String, dynamic> d) async {
-    setState(() => data = d);
+    setState(() {
+      data = d;
+      _fingerprint = _fp(d);
+    });
   }
 
   AppProfile get _issueProfile => _profile.canManageIssueOps
