@@ -23,6 +23,8 @@ Odoo + модуль vallheim  (:8069)
 
 Запуск: `./start.sh up` (поднимает Postgres при необходимости, Odoo, затем HTTPS-прокси).
 
+Обновление с GitHub: `./update_stand.sh` (см. `README.md`).
+
 ## Симптом: «нет соединения» / `NS_ERROR_NET_EMPTY_RESPONSE`
 
 ### Главная причина (частый кейс)

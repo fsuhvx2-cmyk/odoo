@@ -21,6 +21,14 @@ cd ~/projects/odoo
 ./start.sh update vallheim    # после правок модуля
 ```
 
+Обновить стенд с GitHub одной командой (pull → web при необходимости → `-u vallheim` → restart):
+
+```bash
+./update_stand.sh
+# ./update_stand.sh --force-web
+# ./update_stand.sh --branch main --allow-dirty
+```
+
 ## Структура
 
 ```text
