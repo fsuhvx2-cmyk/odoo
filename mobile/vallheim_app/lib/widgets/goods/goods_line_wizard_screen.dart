@@ -99,13 +99,18 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   List<Map<String, dynamic>> _peerLines = [];
   bool _matchOk = false;
   List<Map<String, dynamic>> _matchRows = [];
-  bool _autoMatching = false;
-  String? _lastAutoMatchFp;
-  DateTime? _nextAutoMatchAt;
+  String _docState = 'draft';
+  bool _matching = false;
   /// Пока идёт push — новые confirm/фото ставим в очередь, не теряем.
   bool _pushQueued = false;
   Timer? _photoHotSaveTimer;
   Timer? _peerPollTimer;
+
+  /// Ввод открыт, пока документ в черновике. Сверка/закрытие — только вручную.
+  bool get _editable {
+    if (widget.phase == 'receive') return _docState == 'return_draft';
+    return _docState == 'draft';
+  }
 
   @override
   void initState() {
@@ -499,7 +504,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     if (index < 0 || index >= rows.length) return;
     final ownIdx = rows[index].ownIndex;
     if (ownIdx == null || ownIdx >= _lines.length) return;
-    if (_matchOk) return;
+    if (!_editable) return;
     if (_editIndex == ownIdx) return;
     if (!await _ensureCanLeaveForm()) return;
     if (!mounted) return;
@@ -659,7 +664,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     _initialSnapshot = updated.map((e) => e.copy()).toList();
   }
 
-  Future<bool> _pushLinesToServer({bool triggerMatch = true}) async {
+  Future<bool> _pushLinesToServer() async {
     if (_lines.isEmpty) return true;
     if (_saving) {
       _pushQueued = true;
@@ -688,9 +693,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
         _remapLinesFromServer(_serverPhaseLines(doc));
         _applyPhaseMatch(doc);
       });
-      if (triggerMatch && !widget.isEmployee) {
-        unawaited(_tryAutoMatch(doc));
-      }
       ok = true;
       return true;
     } on ApiException catch (e) {
@@ -714,9 +716,9 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       return false;
     } finally {
       if (mounted) setState(() => _saving = false);
-      if (ok && _pushQueued && mounted && !_matchOk) {
+      if (ok && _pushQueued && mounted && _editable) {
         _pushQueued = false;
-        unawaited(_pushLinesToServer(triggerMatch: triggerMatch));
+        unawaited(_pushLinesToServer());
       } else {
         _pushQueued = false;
       }
@@ -727,42 +729,29 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
     _matchOk = phase.matchOk;
     _matchRows = [...phase.match];
+    _docState = doc.state;
     // Вторая сторона для live-зелёного.
     _peerLines = widget.isEmployee
         ? [...phase.adminLines]
         : [...phase.empLines];
   }
 
-  String _docMatchFp(GoodsDocument doc) {
-    final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
-    String pack(List<Map<String, dynamic>> lines) => lines
-        .map((l) => '${l['id']}|${l['product_id']}|${l['qty']}|${l['write_date']}')
-        .join(';');
-    return '${pack(phase.adminLines)}#${pack(phase.empLines)}';
-  }
-
-  Future<void> _tryAutoMatch(GoodsDocument doc) async {
-    // Серверная сверка только когда live все свои строки зелёные и счётчики равны.
-    if (widget.isEmployee || _autoMatching || _matchOk || _saving) return;
-    if (widget.phase != 'issue' && widget.phase != 'receive') return;
-    final state = '${doc.state}';
-    if (widget.phase == 'issue' && state != 'draft') return;
-    if (widget.phase == 'receive' && state != 'return_draft') return;
-    if (_nextAutoMatchAt != null && DateTime.now().isBefore(_nextAutoMatchAt!)) {
+  /// Серверная сверка — только по явной кнопке директора/склада.
+  Future<void> _runMatchNow() async {
+    if (widget.isEmployee || _matching || _saving || !_editable) return;
+    if (_lines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Сначала внесите свои строки')),
+      );
       return;
     }
-    final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
-    if (phase.empLines.isEmpty || phase.adminLines.isEmpty) return;
-    if (phase.empLines.length != phase.adminLines.length) return;
-    final live = GoodsLiveMatch.compute(
-      own: phase.adminLines,
-      peer: phase.empLines,
-    );
-    if (!live.allOwnMatched) return;
-    final fp = _docMatchFp(doc);
-    if (fp == _lastAutoMatchFp) return;
-    _lastAutoMatchFp = fp;
-    setState(() => _autoMatching = true);
+    if (_peerLines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ждём строки второй стороны')),
+      );
+      return;
+    }
+    setState(() => _matching = true);
     try {
       final Map<String, dynamic> raw;
       if (widget.phase == 'receive') {
@@ -773,18 +762,33 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       if (!mounted) return;
       final updated = GoodsDocument.fromJson(raw);
       setState(() => _applyPhaseMatch(updated));
-      _nextAutoMatchAt = null;
-    } catch (_) {
-      // Live-зелёный остаётся; повторим через backoff, не долбим API.
-      _lastAutoMatchFp = null;
-      _nextAutoMatchAt = DateTime.now().add(const Duration(seconds: 4));
+      final phase = widget.phase == 'receive' ? updated.receive : updated.issue;
+      if (!phase.matchOk) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Есть расхождения — красные строки снизу')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Отпуск сверен')),
+        );
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Сверка не удалась: $e')),
+        );
+      }
     } finally {
-      if (mounted) setState(() => _autoMatching = false);
+      if (mounted) setState(() => _matching = false);
     }
   }
 
   Future<void> _pollPeerAndMaybeMatch() async {
-    if (_saving || _autoMatching) return;
+    if (_saving || _matching) return;
     try {
       final raw = await widget.api.issueGet(widget.issueId);
       if (!mounted) return;
@@ -797,13 +801,10 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       final nextFp = peer
           .map((l) => '${l['id']}|${l['product_id']}|${l['qty']}|${l['write_date']}')
           .join(';');
+      final stateChanged = doc.state != _docState;
       final matchChanged = phase.matchOk != _matchOk;
-      if (prevFp != nextFp || matchChanged || phase.match.isNotEmpty) {
+      if (prevFp != nextFp || matchChanged || stateChanged || phase.match.isNotEmpty) {
         setState(() => _applyPhaseMatch(doc));
-      }
-      // Автосверку пробуем даже если peer не менялся (после сбоя сети).
-      if (!widget.isEmployee && !phase.matchOk && _lines.isNotEmpty) {
-        await _tryAutoMatch(doc);
       }
     } catch (_) {}
   }
@@ -1001,7 +1002,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   }
 
   Future<void> _confirmLine() async {
-    if (_matchOk) return;
+    if (!_editable) return;
     _photoHotSaveTimer?.cancel();
     // Сначала фиксируем строку локально, даже если push ещё идёт —
     // очередь в _pushLinesToServer отправит уже полный список.
@@ -1027,7 +1028,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
     if (bytes == null || !widget.isEmployee) return;
     // Горячее сохранение: фото + валидная строка → сразу на сервер.
     _photoHotSaveTimer = Timer(const Duration(milliseconds: 350), () {
-      if (!mounted || _matchOk) return;
+      if (!mounted || !_editable) return;
       if (!_isDraftValid) return;
       unawaited(_confirmLine());
     });
@@ -1187,7 +1188,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
               ? selectedDisplay
               : null,
           onRowTap: _onRowTap,
-          onRowLongPress: _matchOk ? null : _startEdit,
+          onRowLongPress: _editable ? _startEdit : null,
           compact: true,
         ),
       ),
@@ -1199,44 +1200,66 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            if (_isEditing && _lines.length > 1)
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      onPressed: _editIndex == 0 || _saving ? null : _goPrev,
-                      icon: const Icon(Icons.chevron_left_rounded),
+            Row(
+              children: [
+                if (_isEditing && _lines.length > 1)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    IconButton(
-                      onPressed: _editIndex == null ||
-                              _editIndex! >= _lines.length - 1 ||
-                              _saving
-                          ? null
-                          : _goNext,
-                      icon: const Icon(Icons.chevron_right_rounded),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          onPressed: _editIndex == 0 || _saving ? null : _goPrev,
+                          icon: const Icon(Icons.chevron_left_rounded),
+                        ),
+                        IconButton(
+                          onPressed: _editIndex == null ||
+                                  _editIndex! >= _lines.length - 1 ||
+                                  _saving
+                              ? null
+                              : _goNext,
+                          icon: const Icon(Icons.chevron_right_rounded),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
+                if (_isEditing && _lines.length > 1) const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _saving ? null : _confirmLine,
+                    icon: const Icon(Icons.check_rounded, size: 20),
+                    label: Text(_isEditing ? 'Сохранить' : 'Подтвердить'),
+                  ),
                 ),
-              ),
-            if (_isEditing && _lines.length > 1) const SizedBox(width: 8),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _saving ? null : _confirmLine,
-                icon: const Icon(Icons.check_rounded, size: 20),
-                label: Text(_isEditing ? 'Сохранить' : 'Подтвердить'),
-              ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _saving ? null : _tryBeginNewLine,
+                  child: const Icon(Icons.add),
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: _saving ? null : _tryBeginNewLine,
-              child: const Icon(Icons.add),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                onPressed: _saving || _matching ? null : _runMatchNow,
+                icon: _matching
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.fact_check_outlined, size: 20),
+                label: Text(
+                  widget.phase == 'receive' ? 'Сверить приёмку' : 'Сверить отпуск',
+                ),
+              ),
             ),
           ],
         ),
@@ -1247,9 +1270,9 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
   @override
   Widget build(BuildContext context) {
     final rows = _confirmedRows();
-    final locked = _matchOk;
     final live = _liveMatch;
     final matchedCount = live.ownMatched.where((m) => m).length;
+    final posted = !_editable;
 
     return Scaffold(
       appBar: AppBar(
@@ -1265,7 +1288,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (_autoMatching)
+          if (_matching)
             const Padding(
               padding: EdgeInsets.only(right: 8),
               child: Center(
@@ -1297,11 +1320,11 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  locked
-                      ? 'Сверено'
+                  posted
+                      ? 'Проведено · ${_lines.length} поз.'
                       : 'Совпало $matchedCount / ${_lines.length}',
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: locked || matchedCount == _lines.length
+                        color: posted || matchedCount == _lines.length
                             ? Colors.green.shade800
                             : Theme.of(context).colorScheme.onSurfaceVariant,
                         fontWeight: FontWeight.w600,
@@ -1310,20 +1333,19 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
               ),
             ),
           if (widget.isEmployee) ...[
-            if (!locked) _employeeFormFields(),
-            if (!locked) _employeeCameraArea(),
-            if (locked)
+            if (_editable) ...[
+              _employeeFormFields(),
+              _employeeCameraArea(),
+            ] else
               Expanded(
                 child: Center(
-                  child: Text(
-                    _lines.isEmpty ? 'Сверено' : 'Сверено · ${_lines.length} поз.',
-                  ),
+                  child: Text('Отпуск проведён · ${_lines.length} поз.'),
                 ),
               ),
           ] else ...[
-            if (!locked) _directorFormFields(),
+            if (_editable) _directorFormFields(),
             _linesTableArea(rows, flex: 3),
-            if (!locked) _directorBottomBar(),
+            if (_editable) _directorBottomBar(),
           ],
         ],
       ),

@@ -29,7 +29,7 @@ class GoodsPhaseReviewScreen extends StatefulWidget {
     this.matchLabel,
     this.matchOk = false,
     this.onMatch,
-    this.autoMatch = true,
+    this.autoMatch = false,
     this.onPop,
     this.embedded = false,
   });
