@@ -1313,10 +1313,15 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen> {
             ),
           if (widget.isEmployee) ...[
             if (!locked) _employeeFormFields(),
-            if (_lines.isNotEmpty) _linesTableArea(rows, flex: 2),
             if (!locked) _employeeCameraArea(),
-            if (locked && _lines.isEmpty)
-              const Expanded(child: Center(child: Text('Сверено'))),
+            if (locked)
+              Expanded(
+                child: Center(
+                  child: Text(
+                    _lines.isEmpty ? 'Сверено' : 'Сверено · ${_lines.length} поз.',
+                  ),
+                ),
+              ),
           ] else ...[
             if (!locked) _directorFormFields(),
             _linesTableArea(rows, flex: 3),

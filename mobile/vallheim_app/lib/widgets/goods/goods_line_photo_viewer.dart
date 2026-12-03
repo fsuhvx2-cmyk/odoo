@@ -44,8 +44,8 @@ class GoodsLinePhotoViewer extends StatefulWidget {
     final i = initialIndex.clamp(0, items.length - 1);
     return Navigator.of(context).push(
       PageRouteBuilder(
-        opaque: false,
-        barrierColor: Colors.black87,
+        opaque: true,
+        barrierColor: Colors.black,
         pageBuilder: (_, _, _) => GoodsLinePhotoViewer(
           items: items,
           initialIndex: i,
@@ -81,6 +81,8 @@ class _GoodsLinePhotoViewerState extends State<GoodsLinePhotoViewer> {
     super.dispose();
   }
 
+  GoodsLinePhotoItem get _current => widget.items[_index];
+
   Future<void> _ensurePhoto(int index) async {
     if (index < 0 || index >= widget.items.length) return;
     final item = widget.items[index];
@@ -106,88 +108,113 @@ class _GoodsLinePhotoViewerState extends State<GoodsLinePhotoViewer> {
     }
   }
 
+  Widget _photoPane(int i) {
+    final item = widget.items[i];
+    final bytes = item.localPhoto ?? _cache[i];
+    final loading = _loading.contains(i) && bytes == null;
+    if (loading) {
+      return const Center(child: CircularProgressIndicator(color: Colors.white70));
+    }
+    if (bytes == null) {
+      return Icon(
+        Icons.photo_camera_outlined,
+        size: 72,
+        color: Colors.white.withValues(alpha: 0.45),
+      );
+    }
+    // Жёстко ограничиваем область: иначе Image.memory лезет intrinsic-размером.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return InteractiveViewer(
+          minScale: 1,
+          maxScale: 4,
+          child: SizedBox(
+            width: constraints.maxWidth,
+            height: constraints.maxHeight,
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              alignment: Alignment.center,
+              filterQuality: FilterQuality.medium,
+              gaplessPlayback: true,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final item = _current;
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Stack(
           children: [
-            PageView.builder(
-              controller: _page,
-              itemCount: widget.items.length,
-              onPageChanged: (i) {
-                setState(() => _index = i);
-                _ensurePhoto(i);
-                if (i + 1 < widget.items.length) _ensurePhoto(i + 1);
-                if (i - 1 >= 0) _ensurePhoto(i - 1);
-              },
-              itemBuilder: (context, i) {
-                final item = widget.items[i];
-                final bytes = item.localPhoto ?? _cache[i];
-                final loading = _loading.contains(i) && bytes == null;
-                return Column(
-                  children: [
-                    Expanded(
-                      child: Center(
-                        child: loading
-                            ? const CircularProgressIndicator(color: Colors.white70)
-                            : bytes != null
-                                ? InteractiveViewer(
-                                    child: Image.memory(bytes, fit: BoxFit.contain),
-                                  )
-                                : Icon(
-                                    Icons.photo_camera_outlined,
-                                    size: 72,
-                                    color: Colors.white.withValues(alpha: 0.45),
-                                  ),
-                      ),
+            Column(
+              children: [
+                Expanded(
+                  child: PageView.builder(
+                    controller: _page,
+                    itemCount: widget.items.length,
+                    onPageChanged: (i) {
+                      setState(() => _index = i);
+                      _ensurePhoto(i);
+                      if (i + 1 < widget.items.length) _ensurePhoto(i + 1);
+                      if (i - 1 >= 0) _ensurePhoto(i - 1);
+                    },
+                    itemBuilder: (context, i) => Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 40, 8, 8),
+                      child: _photoPane(i),
                     ),
-                    Container(
-                      width: double.infinity,
-                      color: Colors.black.withValues(alpha: 0.72),
-                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  ),
+                ),
+                Container(
+                  width: double.infinity,
+                  color: Colors.black.withValues(alpha: 0.85),
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Row(
-                            children: [
-                              if (item.matched) ...[
-                                Icon(Icons.check_circle, color: Colors.greenAccent.shade400, size: 20),
-                                const SizedBox(width: 8),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  item.name,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
+                          if (item.matched) ...[
+                            Icon(Icons.check_circle, color: Colors.greenAccent.shade400, size: 20),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: Text(
+                              item.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${gramsInt.format(item.grams)} г',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              color: Colors.white70,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '${i + 1} / ${widget.items.length}',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: Colors.white54,
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                );
-              },
+                      const SizedBox(height: 6),
+                      Text(
+                        '${gramsInt.format(item.grams)} г',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: Colors.white70,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${_index + 1} / ${widget.items.length}',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: Colors.white54,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             Positioned(
               top: 4,
