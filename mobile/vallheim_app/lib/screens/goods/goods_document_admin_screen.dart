@@ -12,11 +12,6 @@ import 'goods_document_mixin.dart';
 
 enum _PhaseMode { hub, wizard, review }
 
-/// Директор/склад: один экран на этап.
-///
-/// Пока этап можно править → [wizard] (ввод + «Сверить»).
-/// После сверки / когда править нельзя → [review] (только просмотр).
-/// [hub] — выбор этапа и действия приёмки; назад из этапа ведёт сюда.
 class GoodsDocumentAdminScreen extends StatefulWidget {
   const GoodsDocumentAdminScreen({
     super.key,
@@ -66,7 +61,6 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
       _openPhase('receive');
       return;
     }
-    // Уже проведено — сразу просмотр актуального этапа.
     if (d.issue.matchOk || d.issue.adminLines.isNotEmpty) {
       _openPhase('issue');
       return;
@@ -90,10 +84,8 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
   }
 
   Future<void> _backToHub() async {
-    // Подтянуть свежие строки — иначе повторный вход в wizard сотрёт сервер stale-снимком.
     await loadDocument();
     if (!mounted) return;
-    // Hub ещё внутри документа — pending не чистим (могут догрузить фото).
     setState(() {
       _phase = null;
       _mode = _PhaseMode.hub;
@@ -118,8 +110,6 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
       return;
     }
 
-    // Правило: править можно → wizard; иначе при данных → review.
-    // Сверка только на wizard — без второго «Сверить» на review.
     if (canEdit) {
       setState(() {
         _phase = apiPhase;
@@ -157,7 +147,6 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
         }
       });
 
-  /// После успешной сверки на wizard — только просмотр.
   Future<void> _onMatched() async {
     await loadDocument();
     if (!mounted) return;
@@ -206,7 +195,6 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
         eventName: d.eventName,
         embedded: true,
         onPop: _backToHub,
-        // Сверка уже была на wizard; review — только просмотр.
         showMatch: false,
         onMatch: null,
         onEdit: null,

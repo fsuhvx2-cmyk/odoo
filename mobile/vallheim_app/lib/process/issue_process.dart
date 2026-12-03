@@ -1,6 +1,5 @@
 import 'process_step.dart';
 
-/// Пайплайн документа выдачи — зеркало `_compute_pipeline` в Odoo.
 class IssueProcess {
   IssueProcess({
     required this.state,

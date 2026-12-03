@@ -1,6 +1,5 @@
 import 'process_step.dart';
 
-/// Пайплайн единого документа «отпуск + приёмка».
 class GoodsDocumentProcess {
   GoodsDocumentProcess({
     required this.state,

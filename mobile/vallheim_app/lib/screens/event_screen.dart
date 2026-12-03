@@ -15,7 +15,6 @@ import 'cash_screen.dart';
 import 'goods/goods_document_screen.dart';
 import 'settlement_screen.dart';
 
-/// Карточка мероприятия — кнопки пайплайна как в шапке формы Odoo.
 class EventScreen extends StatefulWidget {
   const EventScreen({
     super.key,
@@ -110,7 +109,6 @@ class _EventScreenState extends State<EventScreen>
     WidgetsBinding.instance.addObserver(this);
     _load();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
-      // Пока сверху открыт отпуск/касса — не дергаем event poll (меньше CPU/сети).
       if (busy || !mounted) return;
       if (ModalRoute.of(context)?.isCurrent != true) return;
       unawaited(_load(quiet: true));
@@ -291,12 +289,10 @@ class _EventScreenState extends State<EventScreen>
       add(
         icon: Icons.play_arrow_rounded,
         label: startDone ? 'Идёт ✓' : 'Идёт',
-        // Кнопка доступна и при блоке — покажем причину с сервера, а не «молча серая».
         enabled: p.showStart || (p.status == 'confirmed' && !busy),
         emphasized: p.showStart,
         done: startDone,
         onRun: () async {
-          // Подтянуть свежий блокер (после сверки отпуска).
           final fresh = await widget.api.eventGet(widget.eventId);
           if (!mounted) return;
           await _reloadFrom(fresh);
@@ -366,7 +362,6 @@ class _EventScreenState extends State<EventScreen>
       add(
         icon: Icons.payments_outlined,
         label: settlementDone ? 'Расчёт ✓' : 'Расчёт с получателем',
-        // После фиксации — открыть просмотр; до — провести расчёт.
         enabled: p.showSettlement || settlementDone,
         emphasized: p.showSettlement,
         done: settlementDone,
@@ -423,7 +418,6 @@ class _EventScreenState extends State<EventScreen>
           label: const Text('Касса'),
         ),
         OutlinedButton.icon(
-          // Открыть уже созданный документ. Старт отпуска — только FAB «Начать отпуск».
           onPressed: issue != null ? () => _openIssue() : null,
           icon: const Icon(Icons.inventory_2_outlined, size: 18),
           label: const Text('Выдача и приёмка'),
@@ -497,9 +491,7 @@ class _EventScreenState extends State<EventScreen>
                   title: 'Отпуск и приёмка',
                   child: iss == null
                       ? Text(
-                          _profile.canManageIssueOps
-                              ? 'Документ ещё не создан. Старт — кнопкой «Начать отпуск» в меню действий.'
-                              : 'Документ ещё не создан',
+                          'Документ ещё не создан',
                           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),

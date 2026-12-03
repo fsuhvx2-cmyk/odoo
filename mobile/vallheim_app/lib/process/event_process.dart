@@ -1,6 +1,5 @@
 import 'process_step.dart';
 
-/// Пайплайн мероприятия — зеркало `_compute_pipeline` в Odoo.
 class EventProcess {
   EventProcess({
     required this.status,
@@ -12,7 +11,6 @@ class EventProcess {
   final String status;
   final String? issueState;
   final bool returnExpected;
-  /// `draft` | `finalized` | null (расчёта ещё нет).
   final String? settlementStatus;
 
   static const _steps = [
@@ -38,7 +36,6 @@ class EventProcess {
     if (status == 'closed' && returnedOk && !settlementFinalized) {
       return 'settlement';
     }
-    // Расчёт зафиксирован — все шаги done.
     return null;
   }
 
@@ -52,7 +49,6 @@ class EventProcess {
   bool get showSettlement =>
       status == 'closed' && returnedOk && !settlementFinalized;
 
-  /// Шаг уже пройден (для подписей FAB «✓»).
   bool stepDone(String key) {
     switch (key) {
       case 'confirm':

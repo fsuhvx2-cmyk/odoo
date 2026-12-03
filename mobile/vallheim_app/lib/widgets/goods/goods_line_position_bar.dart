@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-/// Полоска позиции: режим «новая строка» или редактирование N из M.
 class GoodsLinePositionBar extends StatelessWidget {
   const GoodsLinePositionBar({
     super.key,

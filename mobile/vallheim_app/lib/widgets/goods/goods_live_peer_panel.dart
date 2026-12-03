@@ -10,7 +10,6 @@ import '../../utils/product_name.dart';
 import 'goods_lines_summary_screen.dart';
 import 'goods_lines_table.dart';
 
-/// Живая таблица «второй стороны»: polling строк и фото по write_date.
 class GoodsLivePeerPanel extends StatefulWidget {
   const GoodsLivePeerPanel({
     super.key,
@@ -27,7 +26,6 @@ class GoodsLivePeerPanel extends StatefulWidget {
   final int issueId;
   final String phase;
 
-  /// true — показываем строки сотрудника (обычно экран склада).
   final bool viewEmployeeLines;
   final Duration pollInterval;
   final String? title;
