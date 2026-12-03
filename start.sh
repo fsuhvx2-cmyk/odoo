@@ -93,7 +93,16 @@ case "$cmd" in
     else
       nohup odoo -c "$CONF" --addons-path="$ADDONS_PATH" --logfile="$PGLOG/odoo.log" >/dev/null 2>&1 &
       echo "Odoo starting (pid $!)…"
-      sleep 2
+    fi
+    # HTTPS proxy must not start until Odoo accepts :8069 — otherwise mobile gets empty TLS / NS_ERROR.
+    for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+      if curl -s -o /dev/null --max-time 1 http://127.0.0.1:8069/web/login >/dev/null 2>&1; then
+        break
+      fi
+      sleep 1
+    done
+    if ! curl -s -o /dev/null --max-time 2 http://127.0.0.1:8069/web/login >/dev/null 2>&1; then
+      echo "WARN: Odoo :8069 not ready — HTTPS proxy will answer 502 until Odoo is up"
     fi
     if start_https; then
       :
