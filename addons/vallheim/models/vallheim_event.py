@@ -524,26 +524,52 @@ class VallheimEvent(models.Model):
                 raise UserError("Подтвердить можно только черновик.")
             rec.status = "confirmed"
 
-    def action_start(self):
+    def start_blocked_reason(self):
+        """Почему нельзя «Идёт», или False. Для мобилки и кнопок пайплайна."""
+        self.ensure_one()
+        if self.status == "active":
+            return False
+        if self.status == "closed":
+            return "Мероприятие уже закрыто."
+        if self.status != "confirmed":
+            return "Сначала подтвердите мероприятие."
+        goods = self._goods_issue()
+        if not goods:
+            return "Сначала начните отпуск товара (склад/директор)."
+        if goods.state not in self._issue_posted_states():
+            if goods.state == "draft":
+                return (
+                    "Отпуск ещё в черновике: внесите строки сотрудник+склад и нажмите «Сверить отпуск»."
+                )
+            return (
+                f"Отпуск не проведён на площадку (статус «{goods.state}»). "
+                "Сверьте отпуск — товар должен уйти на площадку."
+            )
         today = date.today()
+        if self.date_from and today < self.date_from:
+            return (
+                f"Нельзя поставить «Идёт» до даты начала ({self.date_from:%d.%m.%Y})."
+            )
+        # date_to больше не блокирует старт: иначе после отпуска «опоздавшее»
+        # мероприятие зависает навсегда (частый кейс на тестах и выездах).
+        return False
+
+    def action_start(self):
         for rec in self:
             rec._assert_editable()
             rec._assert_recipient()
-            if rec.status != "confirmed":
-                raise UserError("Сначала подтвердите мероприятие.")
-            goods = rec._goods_issue()
-            if not goods or goods.state not in rec._issue_posted_states():
-                raise UserError("Сначала оформите отпуск товара на площадку.")
-            if today < rec.date_from:
-                raise UserError(
-                    f"Нельзя поставить «Идёт»: мероприятие ещё не началось ({rec.date_from:%d.%m.%Y})."
-                )
-            if today > rec.date_to:
-                raise UserError(
-                    f"Мероприятие уже должно быть закрыто (окончание {rec.date_to:%d.%m.%Y})."
-                )
+            reason = rec.start_blocked_reason()
+            if reason:
+                raise UserError(reason)
             rec._ensure_event_location()
             rec.status = "active"
+            if rec.date_to and date.today() > rec.date_to:
+                rec.message_post(
+                    body=(
+                        f"Статус «Идёт» поставлен после даты окончания "
+                        f"({rec.date_to:%d.%m.%Y}) — догоняющий перевод пайплайна."
+                    )
+                )
 
     def action_close(self):
         today = date.today()
@@ -919,6 +945,7 @@ class VallheimEvent(models.Model):
             "return_expected": self.return_expected,
             "can_edit_cash": not bool(self.cash_edit_blocked_reason()),
             "cash_edit_blocked_reason": self.cash_edit_blocked_reason() or None,
+            "start_blocked_reason": self.start_blocked_reason() or None,
         }
         if with_lines:
             data["shipment_plan"] = [l.api_dump() for l in self.shipment_plan_ids]

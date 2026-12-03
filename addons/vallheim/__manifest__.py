@@ -1,6 +1,6 @@
 {
     "name": "Vallheim — мероприятия филиала",
-    "version": "1.3.26",
+    "version": "1.3.27",
     "summary": "Выездные мероприятия: выдача получателю, ТО за период, возврат на склад",
     "category": "Inventory",
     "author": "Vallheim",

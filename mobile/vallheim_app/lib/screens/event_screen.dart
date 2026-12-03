@@ -219,9 +219,19 @@ class _EventScreenState extends State<EventScreen> with ProcessScreenMixin {
       add(
         icon: Icons.play_arrow_rounded,
         label: 'Идёт',
-        enabled: p.showStart,
+        // Кнопка доступна и при блоке — покажем причину с сервера, а не «молча серая».
+        enabled: p.showStart || (p.status == 'confirmed' && !busy),
         emphasized: p.showStart,
         onRun: () async {
+          // Подтянуть свежий блокер (после сверки отпуска).
+          final fresh = await widget.api.eventGet(widget.eventId);
+          if (!mounted) return;
+          await _reloadFrom(fresh);
+          final blocked = '${fresh['start_blocked_reason'] ?? ''}'.trim();
+          if (blocked.isNotEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(blocked)));
+            return;
+          }
           final d = await widget.api.eventStart(widget.eventId);
           await _reloadFrom(d);
         },
@@ -373,6 +383,30 @@ class _EventScreenState extends State<EventScreen> with ProcessScreenMixin {
                 ],
                 const SizedBox(height: 16),
                 ProcessPipelineBar(plan: p.plan),
+                if ('${e['start_blocked_reason'] ?? ''}'.trim().isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Material(
+                    color: scheme.errorContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        '${e['start_blocked_reason']}',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: scheme.onErrorContainer,
+                            ),
+                      ),
+                    ),
+                  ),
+                ] else if (p.status == 'confirmed' && !p.issuedOk) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Дальше — сверка отпуска (сотрудник + склад). После «Сверить отпуск» товар уходит на площадку, затем «Идёт».',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Text('Действия', style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 8),
