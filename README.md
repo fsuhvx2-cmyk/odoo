@@ -43,8 +43,10 @@ Legacy (Odoo Windows installer): [`windows/README_INSTALL_RU.md`](windows/README
 
 ## Документы
 
-Телефон / iPhone: браузер по QR на `/app/` (Flutter web). APK опционально.
+Телефон / iPhone: браузер по QR на `/app/` (Flutter web). APK опционально.  
+Live-камера: `https://<LAN-IP>:8443/app/` (не HTTP `:8069`).
 
+- `docs/HTTPS_MOBILE_TROUBLESHOOTING_RU.md` — «нет соединения» / `NS_ERROR_NET_EMPTY_RESPONSE`, прокси `:8443`, Hiddify, пути `/app/`
 - `docs/LEARNING_2_WEEKS.md` — блок «2 недели»: курсы (RU) + схемы запуска Postgres в Docker
 - `docs/odoo_modules_installed_ru.csv` — установленные модули (RU)
 - `docs/odoo_modules_functions_ru.csv` — все модули пакета (RU)
