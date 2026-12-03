@@ -49,6 +49,12 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
     loadDocument().then((_) => _applyInitialView());
   }
 
+  @override
+  void dispose() {
+    releaseGoodsMemory();
+    super.dispose();
+  }
+
   void _applyInitialView() {
     if (!mounted || doc == null) return;
     final d = doc!;
@@ -87,6 +93,7 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
     // Подтянуть свежие строки — иначе повторный вход в wizard сотрёт сервер stale-снимком.
     await loadDocument();
     if (!mounted) return;
+    // Hub ещё внутри документа — pending не чистим (могут догрузить фото).
     setState(() {
       _phase = null;
       _mode = _PhaseMode.hub;

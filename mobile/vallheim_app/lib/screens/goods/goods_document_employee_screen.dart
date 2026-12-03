@@ -51,6 +51,12 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
     loadDocument().then((_) => _applyInitialView());
   }
 
+  @override
+  void dispose() {
+    releaseGoodsMemory();
+    super.dispose();
+  }
+
   void _applyInitialView() {
     if (!mounted || doc == null) return;
     final preferred = widget.preferPhase;
@@ -95,6 +101,7 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
   /// Назад из wizard/review — сразу к мероприятию, без лишнего hub.
   void _leaveDocument() {
     if (!mounted) return;
+    releaseGoodsMemory();
     Navigator.of(context).maybePop();
   }
 

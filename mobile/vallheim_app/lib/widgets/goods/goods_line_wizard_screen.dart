@@ -1039,7 +1039,34 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   }
 
   Future<void> _handleBack() async {
-    // Сначала пытаемся сохранить подтверждённые строки/фото.
+    // Назад внутри приложения: валидный черновик уходит на сервер сам.
+    _photoHotSaveTimer?.cancel();
+    if (_editable && _formDirty && _hasDraftInput && _isDraftValid) {
+      await _confirmLine();
+      if (!mounted) return;
+    } else if (_editable && _formDirty && _hasDraftInput) {
+      final leave = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Черновик в форме'),
+          content: const Text(
+            'Строка заполнена не полностью и не будет сохранена. Выйти?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Остаться'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Выйти'),
+            ),
+          ],
+        ),
+      );
+      if (leave != true || !mounted) return;
+    }
+
     if (_saving || _pushQueued || _hasUnsavedChanges) {
       final ok = await _flushLinesToServer();
       if (!ok && mounted) {
@@ -1065,28 +1092,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
         );
         if (leave != true || !mounted) return;
       }
-    } else if (_formDirty && _hasDraftInput) {
-      final leave = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Черновик в форме'),
-          content: Text(
-            'Текущая незавершённая строка не сохранена. '
-            'Подтверждённые позиции уже на сервере. Выйти без $_persistButtonQuote?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Остаться'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Выйти'),
-            ),
-          ],
-        ),
-      );
-      if (leave != true || !mounted) return;
     }
     await _leaveScreen();
   }

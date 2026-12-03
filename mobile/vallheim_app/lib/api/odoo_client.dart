@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -203,7 +204,9 @@ class VallheimApi {
   VallheimApi(this.client);
   final OdooClient client;
 
-  final Map<int, Uint8List> _photoCache = {};
+  /// LRU превью фото (не растёт бесконечно за сессию).
+  static const int _photoCacheMax = 24;
+  final LinkedHashMap<int, Uint8List> _photoCache = LinkedHashMap();
 
   Future<Map<String, dynamic>> bootstrap() async =>
       Map<String, dynamic>.from(await client.call('bootstrap'));
@@ -301,7 +304,17 @@ class VallheimApi {
   }
 
   void putLinePhoto(int lineId, Uint8List bytes) {
+    _photoCache.remove(lineId);
     _photoCache[lineId] = bytes;
+    _trimPhotoCache();
+  }
+
+  void clearPhotoCache() => _photoCache.clear();
+
+  void _trimPhotoCache() {
+    while (_photoCache.length > _photoCacheMax) {
+      _photoCache.remove(_photoCache.keys.first);
+    }
   }
 
   Future<Map<String, dynamic>> saveAdmin({
@@ -446,7 +459,10 @@ class VallheimApi {
 
   Future<Uint8List?> issueLinePhoto(int lineId, {bool force = false}) async {
     if (!force && _photoCache.containsKey(lineId)) {
-      return _photoCache[lineId];
+      // LRU touch.
+      final hit = _photoCache.remove(lineId)!;
+      _photoCache[lineId] = hit;
+      return hit;
     }
     final raw = await client.call('issue_line_photo', [lineId]);
     final map = Map<String, dynamic>.from(raw as Map);
@@ -456,7 +472,7 @@ class VallheimApi {
       return null;
     }
     final bytes = base64Decode(b64);
-    _photoCache[lineId] = bytes;
+    putLinePhoto(lineId, bytes);
     return bytes;
   }
 }
