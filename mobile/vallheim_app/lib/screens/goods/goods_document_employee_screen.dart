@@ -98,7 +98,9 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
     Navigator.of(context).maybePop();
   }
 
-  void _openPhase(String apiPhase) {
+  Future<void> _openPhase(String apiPhase) async {
+    await loadDocument();
+    if (!mounted || doc == null) return;
     final d = doc!;
     final phase = _phaseData(d, apiPhase);
     final canEdit = _canEditPhase(d, apiPhase, phase);
