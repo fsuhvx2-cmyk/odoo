@@ -12,8 +12,6 @@ import 'goods_live_match.dart';
 import 'goods_lines_summary_screen.dart';
 import 'goods_lines_table.dart';
 
-/// Просмотр отправленного отпуска/приёмки: фото строки сверху, таблица снизу.
-/// Директор видит красные строки сверки и может их открыть; сверка гоняется автоматом.
 class GoodsPhaseReviewScreen extends StatefulWidget {
   const GoodsPhaseReviewScreen({
     super.key,
@@ -46,7 +44,6 @@ class GoodsPhaseReviewScreen extends StatefulWidget {
   final String? matchLabel;
   final bool matchOk;
   final Future<void> Function()? onMatch;
-  /// Автосверка при появлении/смене строк обеих сторон (только склад/директор).
   final bool autoMatch;
   final VoidCallback? onPop;
   final bool embedded;
@@ -186,7 +183,6 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
         }
       }
     }
-    // fallback: first emp line with same product
     for (final emp in _empLines) {
       if (emp['product_id'] == productId) return emp['id'] as int?;
     }

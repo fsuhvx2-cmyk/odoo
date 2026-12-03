@@ -14,7 +14,6 @@ class ActionSpeedDialItem {
   final String label;
   final VoidCallback? onPressed;
   final bool emphasized;
-  /// Пройденный шаг пайплайна (галочка, приглушённый вид).
   final bool done;
   final double intervalStart;
 }
@@ -29,7 +28,6 @@ class ActionSpeedDial extends StatefulWidget {
 
   final List<ActionSpeedDialItem> actions;
   final bool busy;
-  /// Весь пайплайн завершён (расчёт зафиксирован).
   final bool complete;
 
   @override

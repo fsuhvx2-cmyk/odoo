@@ -10,11 +10,6 @@ import 'goods_document_mixin.dart';
 
 enum _PhaseMode { hub, wizard, review }
 
-/// Сотрудник: один экран на этап.
-///
-/// Пока этап можно править → [wizard] (ввод строк/фото).
-/// После сверки / когда править нельзя → [review] (просмотр).
-/// Назад из этапа → на мероприятие (не промежуточный hub).
 class GoodsDocumentEmployeeScreen extends StatefulWidget {
   const GoodsDocumentEmployeeScreen({
     super.key,
@@ -25,8 +20,6 @@ class GoodsDocumentEmployeeScreen extends StatefulWidget {
 
   final VallheimApi api;
   final int issueId;
-
-  /// `issue` | `receive` — сразу открыть этап с экрана мероприятия.
   final String? preferPhase;
 
   @override
@@ -98,7 +91,6 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
     return phase.empLines.isNotEmpty || phase.matchOk;
   }
 
-  /// Назад из wizard/review — сразу к мероприятию, без лишнего hub.
   void _leaveDocument() {
     if (!mounted) return;
     releaseGoodsMemory();
@@ -125,7 +117,6 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
       return;
     }
 
-    // Правило: править можно → wizard; иначе при наличии данных → review.
     if (canEdit) {
       setState(() {
         _phase = apiPhase;
@@ -147,7 +138,6 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
     );
   }
 
-  /// После сверки (poll / onSaved) — только просмотр.
   Future<void> _onMatchedOrSubmitted() async {
     await loadDocument();
     if (!mounted) return;
@@ -196,13 +186,11 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
         eventName: d.eventName,
         embedded: true,
         onPop: _leaveDocument,
-        // После сверки править нельзя — без кнопки «Изменить».
         onEdit: null,
         onRefresh: loadDocument,
       );
     }
 
-    // Fallback hub: только если этап так и не открылся.
     return Scaffold(
       appBar: AppBar(
         title: const Text('Мой отпуск'),

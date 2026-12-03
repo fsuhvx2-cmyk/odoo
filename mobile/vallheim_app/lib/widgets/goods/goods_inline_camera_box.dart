@@ -7,10 +7,7 @@ import 'package:flutter/material.dart';
 import '../../media/photo_ingest.dart';
 import '../../utils/web_camera.dart';
 
-/// Live-камера как обычно: превью → снимок → показать фото / переснять.
-///
-/// Без лишних обёрток вокруг [CameraPreview] (на web это HtmlElementView:
-/// ClipRRect / FittedBox ломают картинку).
+/// Web: не оборачивать CameraPreview в ClipRRect/FittedBox (HtmlElementView).
 class GoodsInlineCameraBox extends StatefulWidget {
   const GoodsInlineCameraBox({
     super.key,
@@ -219,7 +216,6 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
             child: CircularProgressIndicator(color: Colors.white70),
           );
         }
-        // Превью на весь бокс, без FittedBox/Clip — стабильно на web и native.
         return SizedBox.expand(child: CameraPreview(c));
       },
     );

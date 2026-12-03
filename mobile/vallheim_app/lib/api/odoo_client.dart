@@ -204,7 +204,6 @@ class VallheimApi {
   VallheimApi(this.client);
   final OdooClient client;
 
-  /// LRU превью фото (не растёт бесконечно за сессию).
   static const int _photoCacheMax = 24;
   final LinkedHashMap<int, Uint8List> _photoCache = LinkedHashMap();
 
@@ -292,8 +291,6 @@ class VallheimApi {
     required String phase,
     required List<Map<String, dynamic>> lines,
   }) async {
-    // Не чистим весь кэш: live-таблица другой стороны держит превью по id.
-    // Инвалидация — точечно через invalidateLinePhoto / write_date.
     return Map<String, dynamic>.from(
       await client.call('issue_save_emp_lines', [issueId, phase, lines]),
     );
@@ -459,7 +456,6 @@ class VallheimApi {
 
   Future<Uint8List?> issueLinePhoto(int lineId, {bool force = false}) async {
     if (!force && _photoCache.containsKey(lineId)) {
-      // LRU touch.
       final hit = _photoCache.remove(lineId)!;
       _photoCache[lineId] = hit;
       return hit;

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-/// Тонкая зелёная полоска — примерная позиция в списке строк.
 class GoodsPositionHintBar extends StatefulWidget {
   const GoodsPositionHintBar({
     super.key,

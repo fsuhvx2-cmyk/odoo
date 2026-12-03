@@ -82,7 +82,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   late List<_GoodsLineEntry> _initialSnapshot;
   late Map<String, Uint8List> _pendingPhotos;
 
-  /// null — новая строка; иначе редактирование строки списка.
   int? _editIndex;
   bool _saving = false;
   bool _catalogReady = false;
@@ -96,19 +95,16 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   String? _localKey;
   final _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
 
-  /// Live-строки второй стороны (сотрудник ↔ склад).
   List<Map<String, dynamic>> _peerLines = [];
   bool _matchOk = false;
   List<Map<String, dynamic>> _matchRows = [];
   String _docState = 'draft';
   bool _matching = false;
-  /// Пока идёт push — новые confirm/фото ставим в очередь, не теряем.
   bool _pushQueued = false;
   bool _confirming = false;
   Timer? _photoHotSaveTimer;
   Timer? _peerPollTimer;
 
-  /// Ввод открыт, пока документ в черновике. Сверка/закрытие — только вручную.
   bool get _editable {
     if (widget.phase == 'receive') return _docState == 'return_draft';
     return _docState == 'draft';
@@ -118,15 +114,12 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Та же Map, что у родителя — фото не теряются при dispose wizard.
     _pendingPhotos = widget.pendingPhotos;
-    // Только валидные строки с сервера; пустые/мусорные карты не показываем как «поз. 1».
     _lines = widget.initialLines
         .map(_GoodsLineEntry.fromMap)
         .where((e) => e.productId != null && e.qty > 0 && e.productName.trim().isNotEmpty)
         .toList();
     _initialSnapshot = _lines.map((e) => e.copy()).toList();
-    // Старт — всегда чистый черновик; префы подставляем только по «+».
     _resetEmptyForm();
     _loadCatalog();
     _nameCtrl.addListener(_markDirty);
@@ -168,8 +161,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Остановка/сворачивание Flutter (и рестарт Odoo с потерей сети):
-    // успеть слить подтверждённые строки и валидный черновик на сервер.
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
@@ -190,7 +181,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   }
 
   void _markDirty() {
-    // Не отменяем photo hot-save: иначе правка имени/веса сбрасывает автосохранение фото.
     if (!_formDirty) setState(() => _formDirty = true);
   }
 
@@ -230,7 +220,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
 
   bool get _isEditing => _editIndex != null;
 
-  /// Новая строка только после подтверждения галочкой (форма не «черновик»).
   bool get _canStartNewLine => _isEditing && !_formDirty;
 
   double get _positionProgress {
@@ -294,7 +283,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       }
     }
 
-    // Лишние строки второй стороны — красным снизу.
     if (comparing) {
       for (var j = 0; j < _peerLines.length; j++) {
         if (live.peerMatched[j]) continue;
@@ -316,7 +304,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       }
     }
 
-    // Серверные расхождения (если live ещё не покрыл).
     if (!_matchOk && _matchRows.isNotEmpty) {
       for (final row in _matchRows) {
         if ('${row['status']}' == 'ok') continue;
@@ -376,7 +363,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
     );
     if (!mounted) return;
     setState(() {
-      // Повторяем наименование — вес всегда новый: строка 100 г и строка 911 г не сливаются.
       _nameCtrl.text = prefs.name;
       _qtyCtrl.text = '';
       _productId = prefs.name.isEmpty
@@ -606,11 +592,9 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       _formDirty = false;
     });
     if (stayOnNew) {
-      // Перед отправкой черновик уже в списке — форму не трогаем.
       setState(() => _editIndex = _lines.length - 1);
       return true;
     }
-    // Сразу новая строка: то же наименование, пустой вес — повтор не суммируется.
     setState(() => _editIndex = null);
     await _loadPrefsIntoForm();
     return true;
@@ -673,9 +657,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       if (sid != null &&
           local.localKey != null &&
           _pendingPhotos.containsKey(local.localKey)) {
-        // Кэш превью на клиенте; на сервер фото уже ушло в payload (если было).
         widget.api.putLinePhoto(sid, _pendingPhotos[local.localKey!]!);
-        // Байт не дропаем, пока сервер не подтвердил has_photo.
         if (match['has_photo'] == true) {
           _pendingPhotos.remove(local.localKey);
         }
@@ -755,7 +737,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
         if (ok) {
           unawaited(_pushLinesToServer());
         } else {
-          // Не теряем очередь при ошибке — повтор с backoff.
           _pushQueued = true;
           unawaited(Future<void>.delayed(const Duration(milliseconds: 800), () {
             if (mounted && _editable && _pushQueued) {
@@ -767,7 +748,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
     }
   }
 
-  /// Дождаться текущего push и отправить всё несохранённое.
   Future<bool> _flushLinesToServer() async {
     for (var i = 0; i < 60 && _saving; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -789,7 +769,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
     _matchOk = phase.matchOk;
     _matchRows = [...phase.match];
     _docState = doc.state;
-    // Вторая сторона для live-зелёного.
     _peerLines = widget.isEmployee
         ? [...phase.adminLines]
         : [...phase.empLines];
@@ -802,7 +781,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
     return _docState == 'return_draft' && nextState != 'return_draft';
   }
 
-  /// Серверная сверка — только по явной кнопке директора/склада.
   Future<void> _runMatchNow() async {
     if (widget.isEmployee || _matching || !_editable) return;
     if (_lines.isEmpty) {
@@ -817,7 +795,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       );
       return;
     }
-    // Сначала все локальные строки на сервер — иначе сверка/review их сотрёт.
     if (!await _flushLinesToServer()) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -890,7 +867,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       if (!(prevFp != nextFp || matchChanged || stateChanged || phase.match.isNotEmpty)) {
         return;
       }
-      // Перед уходом из черновика — слить локальные строки/фото, пока ещё можно писать.
       final leaving = _leavesDraft(doc.state);
       if (leaving && widget.isEmployee) {
         await _flushLinesToServer();
@@ -1039,7 +1015,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   }
 
   Future<void> _handleBack() async {
-    // Назад внутри приложения: валидный черновик уходит на сервер сам.
     _photoHotSaveTimer?.cancel();
     if (_editable && _formDirty && _hasDraftInput && _isDraftValid) {
       await _confirmLine();
@@ -1143,11 +1118,8 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
     _confirming = true;
     _photoHotSaveTimer?.cancel();
     try {
-      // Сначала фиксируем строку локально, даже если push ещё идёт —
-      // очередь в _pushLinesToServer отправит уже полный список.
       final ok = _isEditing ? await _saveEditedLine() : await _addLine();
       if (!ok || !mounted) return;
-      // Live: строка сразу на сервере — вторая сторона видит в таблице.
       // Без SnackBar: на web он дергает Scaffold и сбрасывает HtmlElementView камеры.
       await _pushLinesToServer();
     } finally {
@@ -1163,7 +1135,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       if (bytes != null) {
         _photoFilename = 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
         _localKey ??= 'local_${DateTime.now().millisecondsSinceEpoch}';
-        // Сразу в shared pending — не только после галочки (меньше потерь при kill).
         _pendingPhotos[_localKey!] = bytes;
       } else {
         if (_localKey != null) _pendingPhotos.remove(_localKey);
@@ -1171,7 +1142,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       }
     });
     if (bytes == null || !widget.isEmployee) return;
-    // Горячее сохранение: фото + валидная строка → сразу на сервер.
     _photoHotSaveTimer = Timer(const Duration(milliseconds: 350), () {
       if (!mounted || !_editable) return;
       if (!_isDraftValid) return;
@@ -1456,7 +1426,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
                 ),
               ),
             ),
-          // Embedded: выход только стрелкой назад (без дубля «Закрыть»).
           if (!widget.embedded)
             TextButton(
               onPressed: _saving ? null : _persist,

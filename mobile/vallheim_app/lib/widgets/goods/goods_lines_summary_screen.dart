@@ -23,17 +23,13 @@ class GoodsLineSummaryRow {
   final int grams;
   final String? note;
   final bool unmatched;
-  /// Live-сопоставление: пара найдена → зелёная подсветка.
   final bool matched;
-  /// Для красных строк сверки — просмотр деталей / фото сотрудника.
   final int? productId;
   final String? matchStatus;
   final int? adminGrams;
   final int? empGrams;
   final int? empLineId;
-  /// Откуда грузить фото в просмотрщике (обычно строка сотрудника).
   final int? photoLineId;
-  /// Индекс в своём списке строк (null = чужая «лишняя» строка снизу).
   final int? ownIndex;
 }
 

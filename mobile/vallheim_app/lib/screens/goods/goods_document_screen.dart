@@ -5,7 +5,6 @@ import '../../models/app_profile.dart';
 import 'goods_document_admin_screen.dart';
 import 'goods_document_employee_screen.dart';
 
-/// Единый документ «отпуск + приёмка» — маршрут по роли.
 class GoodsDocumentScreen {
   static Route<void> route({
     required VallheimApi api,

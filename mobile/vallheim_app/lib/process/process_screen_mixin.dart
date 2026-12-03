@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../api/odoo_client.dart';
 
-/// Шаблон экрана процесса: загрузка, ошибка, refresh, RPC с snackbar.
 mixin ProcessScreenMixin<T extends StatefulWidget> on State<T> {
   bool processLoading = false;
   String? processError;

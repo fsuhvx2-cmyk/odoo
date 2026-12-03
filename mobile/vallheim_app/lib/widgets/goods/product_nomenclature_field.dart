@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../catalog/product_catalog_cache.dart';
 
-/// Поле «Наименование» — порт registry_form_nomenclature_field (platform).
 class ProductNomenclatureField extends StatefulWidget {
   const ProductNomenclatureField({
     super.key,

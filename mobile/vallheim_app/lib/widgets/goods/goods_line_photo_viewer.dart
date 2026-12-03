@@ -21,7 +21,6 @@ class GoodsLinePhotoItem {
   final bool matched;
 }
 
-/// Просмотр строки: фото, снизу имя+вес, свайп влево/вправо, крестик справа сверху.
 class GoodsLinePhotoViewer extends StatefulWidget {
   const GoodsLinePhotoViewer({
     super.key,
@@ -66,7 +65,6 @@ class _GoodsLinePhotoViewerState extends State<GoodsLinePhotoViewer> {
   late int _index;
   final Map<int, Uint8List> _cache = {};
   final Set<int> _loading = {};
-  /// Отдельный transform на страницу — иначе зум ломает свайп PageView.
   final Map<int, TransformationController> _transforms = {};
 
   @override
@@ -118,7 +116,6 @@ class _GoodsLinePhotoViewerState extends State<GoodsLinePhotoViewer> {
         setState(() => _cache[index] = bytes);
       }
     } catch (_) {
-      // нет фото
     } finally {
       _loading.remove(index);
     }
@@ -153,12 +150,10 @@ class _GoodsLinePhotoViewerState extends State<GoodsLinePhotoViewer> {
           transformationController: transform,
           minScale: 1,
           maxScale: 4,
-          // Пока не увеличено — не перехватываем горизонтальный свайп PageView.
           panEnabled: _isZoomed(i),
           onInteractionEnd: (_) {
             if (!mounted) return;
             setState(() {});
-            // Сброс почти 1× — чтобы снова работал свайп между строками.
             if (!_isZoomed(i)) {
               transform.value = Matrix4.identity();
             }
@@ -197,7 +192,6 @@ class _GoodsLinePhotoViewerState extends State<GoodsLinePhotoViewer> {
                   child: PageView.builder(
                     controller: _page,
                     itemCount: widget.items.length,
-                    // При зуме свайп страниц отключаем.
                     physics: zoomed
                         ? const NeverScrollableScrollPhysics()
                         : const BouncingScrollPhysics(),

@@ -15,7 +15,6 @@ mixin GoodsDocumentMixin<T extends StatefulWidget> on State<T>, ProcessScreenMix
   bool loading = true;
   final Map<String, Uint8List> pendingPhotos = {};
 
-  /// Выход с документа: сбросить локальные байты и LRU API-кэша превью.
   void releaseGoodsMemory() {
     pendingPhotos.clear();
     goodsApi.clearPhotoCache();

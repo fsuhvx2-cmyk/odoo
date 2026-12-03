@@ -3,8 +3,6 @@ import 'package:flutter/material.dart';
 import '../../utils/formatters.dart';
 import 'goods_lines_summary_screen.dart';
 
-/// Таблица строк отпуска/приёмки: №, наименование, вес (г).
-/// Зелёные — live-совпавшие; красные — расхождения сверки.
 class GoodsLinesTable extends StatelessWidget {
   const GoodsLinesTable({
     super.key,

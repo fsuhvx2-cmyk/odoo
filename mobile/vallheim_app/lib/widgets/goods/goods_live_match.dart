@@ -1,6 +1,5 @@
 import '../../utils/formatters.dart';
 
-/// Клиентское live-сопоставление строк (как на сервере: товар + граммы, без сумм).
 class GoodsLiveMatch {
   GoodsLiveMatch._({
     required this.ownMatched,
@@ -8,13 +7,9 @@ class GoodsLiveMatch {
     required this.peerLineIdByOwnIndex,
   });
 
-  /// ownMatched[i] — своя i-я строка нашла пару.
   final List<bool> ownMatched;
-
-  /// peerMatched[j] — строка второй стороны нашла пару.
   final List<bool> peerMatched;
 
-  /// Для своей строки — id строки сотрудника (фото), если есть.
   final List<int?> peerLineIdByOwnIndex;
 
   bool get allOwnMatched =>
