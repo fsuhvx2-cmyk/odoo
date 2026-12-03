@@ -192,6 +192,11 @@ class VallheimEvent(models.Model):
         default=60.0,
         help="Как в Excel: к расчёту = ТО × эта доля. По умолчанию 60%.",
     )
+    card_fee_percent = fields.Float(
+        string="Комиссия терминала, %",
+        default=0.0,
+        help="Процент эквайринга от суммы карты. Комиссия уходит директору.",
+    )
 
     cash_total = fields.Monetary(string="Касса", compute="_compute_pl")
     turnover = fields.Monetary(
@@ -212,10 +217,15 @@ class VallheimEvent(models.Model):
         compute="_compute_pl",
         help="ТО × доля. Сотрудник отдаёт директору за товар.",
     )
+    card_fee_amount = fields.Monetary(
+        string="Комиссия терминала",
+        compute="_compute_pl",
+        help="Карта × % комиссии терминала. Уходит директору.",
+    )
     director_due = fields.Monetary(
         string="Итого директору",
         compute="_compute_pl",
-        help="К расчёту + аренда, если аренду не платил сам сотрудник.",
+        help="К расчёту + аренда (если не платил сотрудник) + комиссия терминала.",
     )
     employee_earn = fields.Monetary(string="Заработок сотрудника", compute="_compute_pl")
     cogs = fields.Monetary(string="Себестоимость", compute="_compute_pl")
@@ -348,6 +358,14 @@ class VallheimEvent(models.Model):
         for rec in self:
             if rec.trade_kind != "offsite":
                 raise ValidationError("В модуле только выездная торговля.")
+
+    @api.constrains("goods_share_percent", "card_fee_percent")
+    def _check_percents(self):
+        for rec in self:
+            if rec.goods_share_percent < 0 or rec.goods_share_percent > 100:
+                raise ValidationError("Доля ТО к расчёту должна быть от 0 до 100%.")
+            if rec.card_fee_percent < 0 or rec.card_fee_percent > 100:
+                raise ValidationError("Комиссия терминала должна быть от 0 до 100%.")
 
     @staticmethod
     def _employee_id_from_commands(commands):
@@ -827,6 +845,7 @@ class VallheimEvent(models.Model):
         "rent_amount",
         "rent_paid_by",
         "goods_share_percent",
+        "card_fee_percent",
     )
     def _compute_pl(self):
         for rec in self:
@@ -839,7 +858,8 @@ class VallheimEvent(models.Model):
             goods_due = turnover * rate
             rent = rec.rent_amount or 0.0
             rent_in_due = rent if rec.rent_paid_by not in ("employee", "free") else 0.0
-            director = goods_due + rent_in_due
+            card_fee = (rec.amount_card or 0.0) * ((rec.card_fee_percent or 0.0) / 100.0)
+            director = goods_due + rent_in_due + card_fee
             employee = cash - director
             expenses = sum(rec.expense_ids.mapped("amount")) + rent
             rec.cash_total = cash
@@ -849,6 +869,7 @@ class VallheimEvent(models.Model):
             rec.goods_consumed_amount = turnover
             rec.markup_plus = plus
             rec.settlement_goods = goods_due
+            rec.card_fee_amount = card_fee
             rec.director_due = director
             rec.employee_earn = employee
             rec.cogs = issued_cost - returned_cost
@@ -874,6 +895,9 @@ class VallheimEvent(models.Model):
             "turnover": self.turnover,
             "markup_plus": self.markup_plus,
             "settlement_goods": self.settlement_goods,
+            "goods_share_percent": self.goods_share_percent or 0.0,
+            "card_fee_percent": self.card_fee_percent or 0.0,
+            "card_fee_amount": self.card_fee_amount or 0.0,
             "director_due": self.director_due,
             "employee_earn": self.employee_earn,
             "cogs": self.cogs,
@@ -936,6 +960,8 @@ class VallheimEvent(models.Model):
             "trade_kind": self.trade_kind,
             "rent_amount": self.rent_amount or 0.0,
             "rent_paid_by": self.rent_paid_by,
+            "goods_share_percent": self.goods_share_percent or 0.0,
+            "card_fee_percent": self.card_fee_percent or 0.0,
             "notes": self.notes or "",
             "amount_cash": self.amount_cash or 0.0,
             "amount_card": self.amount_card or 0.0,
@@ -944,6 +970,7 @@ class VallheimEvent(models.Model):
             "turnover": self.turnover,
             "markup_plus": self.markup_plus,
             "settlement_goods": self.settlement_goods,
+            "card_fee_amount": self.card_fee_amount or 0.0,
             "director_due": self.director_due,
             "employee_earn": self.employee_earn,
             "goods_issued_amount": self.goods_issued_amount,

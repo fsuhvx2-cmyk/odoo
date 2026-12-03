@@ -545,6 +545,10 @@ class _EventScreenState extends State<EventScreen>
                         Text('Приёмка ${money.format((e['goods_returned_amount'] as num?)?.toDouble() ?? 0)}'),
                         Text('ТО ${money.format((e['turnover'] as num?)?.toDouble() ?? 0)}'),
                         Text('Плюс ${money.format((e['markup_plus'] as num?)?.toDouble() ?? 0)}'),
+                        if (((e['card_fee_amount'] as num?)?.toDouble() ?? 0) != 0)
+                          Text(
+                            'Комиссия терминала ${money.format((e['card_fee_amount'] as num?)?.toDouble() ?? 0)}',
+                          ),
                         Text('Директору ${money.format((e['director_due'] as num?)?.toDouble() ?? 0)}'),
                         Text(
                           'Заработок ${money.format((e['employee_earn'] as num?)?.toDouble() ?? 0)}',

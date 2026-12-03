@@ -17,6 +17,7 @@ class VallheimSettlement(models.Model):
     markup_plus = fields.Monetary(string="Плюс (касса − ТО)", readonly=True)
     goods_due = fields.Monetary(string="К расчёту (ТО × доля)", readonly=True)
     rent_in_due = fields.Monetary(string="Аренда в расчёте", readonly=True)
+    card_fee_in_due = fields.Monetary(string="Комиссия терминала", readonly=True)
     director_due = fields.Monetary(string="Итого директору", readonly=True)
     total_payout = fields.Monetary(string="Заработок сотрудника", compute="_compute_total", store=True)
     status = fields.Selection(
@@ -62,7 +63,8 @@ class VallheimSettlement(models.Model):
         rate = (self.share_percent or event.goods_share_percent or 60.0) / 100.0
         self.goods_due = (self.turnover_basis or 0.0) * rate
         self.rent_in_due = (event.rent_amount or 0.0) if event.rent_paid_by not in ("employee", "free") else 0.0
-        self.director_due = (self.goods_due or 0.0) + (self.rent_in_due or 0.0)
+        self.card_fee_in_due = (event.amount_card or 0.0) * ((event.card_fee_percent or 0.0) / 100.0)
+        self.director_due = (self.goods_due or 0.0) + (self.rent_in_due or 0.0) + (self.card_fee_in_due or 0.0)
         payout = (self.cash_total or 0.0) - (self.director_due or 0.0)
         employees = event.recipient_id
         self.line_ids.unlink()
@@ -112,7 +114,8 @@ class VallheimSettlement(models.Model):
             percent = existing.share_percent or percent
         goods_due = turnover * percent / 100.0
         rent_in_due = (event.rent_amount or 0.0) if event.rent_paid_by not in ("employee", "free") else 0.0
-        director_due = goods_due + rent_in_due
+        card_fee_in_due = (event.amount_card or 0.0) * ((event.card_fee_percent or 0.0) / 100.0)
+        director_due = goods_due + rent_in_due + card_fee_in_due
         payout = cash - director_due
         employees = event.recipient_id
         lines = []
@@ -134,7 +137,10 @@ class VallheimSettlement(models.Model):
             "cash_total": cash,
             "markup_plus": event.markup_plus or 0.0,
             "share_percent": percent,
+            "card_fee_percent": event.card_fee_percent or 0.0,
             "goods_due": goods_due,
+            "rent_in_due": rent_in_due,
+            "card_fee_in_due": card_fee_in_due,
             "director_due": director_due,
             "total_payout": payout if employees else 0.0,
             "status": existing.status if existing else "draft",
@@ -152,7 +158,10 @@ class VallheimSettlement(models.Model):
             "cash_total": self.cash_total or 0.0,
             "markup_plus": self.markup_plus or 0.0,
             "share_percent": self.share_percent,
+            "card_fee_percent": self.event_id.card_fee_percent or 0.0,
             "goods_due": self.goods_due or 0.0,
+            "rent_in_due": self.rent_in_due or 0.0,
+            "card_fee_in_due": self.card_fee_in_due or 0.0,
             "director_due": self.director_due or 0.0,
             "total_payout": self.total_payout or 0.0,
             "status": self.status,

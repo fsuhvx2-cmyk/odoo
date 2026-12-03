@@ -1000,6 +1000,11 @@ class VallheimMobileApi(models.AbstractModel):
             "rent_paid_by": values.get("rent_paid_by") or "pending",
             "notes": values.get("notes") or "",
             "goods_share_percent": values.get("goods_share_percent") or 60.0,
+            "card_fee_percent": (
+                float(values["card_fee_percent"])
+                if values.get("card_fee_percent") is not None
+                else 0.0
+            ),
         }
         if values.get("title_id"):
             vals["title_id"] = values["title_id"]
