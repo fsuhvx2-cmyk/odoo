@@ -12,7 +12,11 @@ import 'goods_document_mixin.dart';
 
 enum _PhaseMode { hub, wizard, review }
 
-/// Экран директора/склада: только свои строки и сверка.
+/// Директор/склад: один экран на этап.
+///
+/// Пока этап можно править → [wizard] (ввод + «Сверить»).
+/// После сверки / когда править нельзя → [review] (только просмотр).
+/// [hub] — выбор этапа и действия приёмки; назад из этапа ведёт сюда.
 class GoodsDocumentAdminScreen extends StatefulWidget {
   const GoodsDocumentAdminScreen({
     super.key,
@@ -24,7 +28,8 @@ class GoodsDocumentAdminScreen extends StatefulWidget {
   final int issueId;
 
   @override
-  State<GoodsDocumentAdminScreen> createState() => _GoodsDocumentAdminScreenState();
+  State<GoodsDocumentAdminScreen> createState() =>
+      _GoodsDocumentAdminScreenState();
 }
 
 class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
@@ -53,40 +58,30 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
     }
     if (d.receive.canEditAdmin || d.receive.started) {
       _openPhase('receive');
+      return;
     }
-  }
-
-  ({String apiPhase, String title, GoodsDocumentPhase phase, String matchLabel})? _readyToMatch(
-    GoodsDocument d,
-  ) {
-    if (d.actions.matchIssue &&
-        d.issue.empLines.isNotEmpty &&
-        d.issue.adminLines.isNotEmpty) {
-      return (
-        apiPhase: 'issue',
-        title: 'Отпуск',
-        phase: d.issue,
-        matchLabel: 'Сверить отпуск',
-      );
+    // Уже проведено — сразу просмотр актуального этапа.
+    if (d.issue.matchOk || d.issue.adminLines.isNotEmpty) {
+      _openPhase('issue');
+      return;
     }
-    if (d.actions.matchReceive &&
-        d.receive.empLines.isNotEmpty &&
-        d.receive.adminLines.isNotEmpty) {
-      return (
-        apiPhase: 'receive',
-        title: 'Приёмка',
-        phase: d.receive,
-        matchLabel: 'Сверить приёмку',
-      );
+    if (d.receive.matchOk || d.receive.adminLines.isNotEmpty) {
+      _openPhase('receive');
     }
-    return null;
   }
 
   GoodsDocumentPhase _phaseData(GoodsDocument d, String apiPhase) {
     return apiPhase == 'receive' ? d.receive : d.issue;
   }
 
-  String _phaseTitle(String apiPhase) => apiPhase == 'receive' ? 'Приёмка' : 'Отпуск';
+  String _phaseTitle(String apiPhase) =>
+      apiPhase == 'receive' ? 'Приёмка' : 'Отпуск';
+
+  bool _hasPhaseContent(GoodsDocumentPhase phase) {
+    return phase.adminLines.isNotEmpty ||
+        phase.empLines.isNotEmpty ||
+        phase.matchOk;
+  }
 
   void _backToHub() {
     setState(() {
@@ -98,17 +93,22 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
   void _openPhase(String apiPhase) {
     final d = doc!;
     final phase = _phaseData(d, apiPhase);
-    final hasOwn = phase.adminLines.isNotEmpty;
     final canEdit = phase.canEditAdmin;
+    final hasContent = _hasPhaseContent(phase);
 
-    if (apiPhase == 'receive' && !phase.started && !hasOwn && !canEdit) {
+    if (apiPhase == 'receive' &&
+        !phase.started &&
+        !hasContent &&
+        !canEdit) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Приёмка — после закрытия мероприятия')),
       );
       return;
     }
 
-    if (canEdit && !hasOwn && !phase.matchOk) {
+    // Правило: править можно → wizard; иначе при данных → review.
+    // Сверка только на wizard — без второго «Сверить» на review.
+    if (canEdit) {
       setState(() {
         _phase = apiPhase;
         _mode = _PhaseMode.wizard;
@@ -116,7 +116,7 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
       return;
     }
 
-    if (hasOwn || phase.matchOk || phase.empLines.isNotEmpty) {
+    if (hasContent || phase.started) {
       setState(() {
         _phase = apiPhase;
         _mode = _PhaseMode.review;
@@ -129,73 +129,27 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
     );
   }
 
-  Future<void> _matchIssue() async {
-    final raw = await widget.api.issueMatch(widget.issueId);
-    final updated = GoodsDocument.fromJson(raw);
-    if (!mounted) return;
-    setState(() => doc = updated);
-    if (!updated.issue.matchOk) {
-      throw ApiException(matchFailMessage(updated.issue.match, 'Отпуск'));
-    }
-  }
-
-  Future<void> _matchReceive() async {
-    final raw = await widget.api.receiveMatch(widget.issueId);
-    final updated = GoodsDocument.fromJson(raw);
-    if (!mounted) return;
-    setState(() => doc = updated);
-    if (!updated.receive.matchOk) {
-      throw ApiException(matchFailMessage(updated.receive.match, 'Приёмка'));
-    }
-  }
-
   Future<void> _startReceive() => runProcess(() async {
         final raw = await widget.api.receiveStart(widget.issueId);
         setState(() => doc = GoodsDocument.fromJson(raw));
+        if (!mounted) return;
+        _openPhase('receive');
       });
 
   Future<void> _fillStock() => runProcess(() async {
         final raw = await widget.api.fillReceiveFromStock(widget.issueId);
         setState(() => doc = GoodsDocument.fromJson(raw));
+        if (!mounted) return;
+        if (_phase == 'receive' || doc?.receive.canEditAdmin == true) {
+          _openPhase('receive');
+        }
       });
 
-  Future<void> _onSubmitted() async {
-    // Строки уже на сервере «на горячую»; сверка крутится на wizard.
-    // «Закрыть» → обзор со статусом сверки (без отдельного шага «отправки»).
+  /// После успешной сверки на wizard — только просмотр.
+  Future<void> _onMatched() async {
     await loadDocument();
     if (!mounted) return;
     setState(() => _mode = _PhaseMode.review);
-  }
-
-  Widget _buildReview({
-    required String apiPhase,
-    required String title,
-    required GoodsDocumentPhase phaseData,
-    required bool showMatch,
-    required String? matchLabel,
-    required Future<void> Function()? onMatch,
-  }) {
-    final canEdit = phaseData.canEditAdmin;
-    return GoodsPhaseReviewScreen(
-      api: widget.api,
-      issueId: widget.issueId,
-      phase: apiPhase,
-      phaseTitle: title,
-      isEmployee: false,
-      eventName: doc?.eventName,
-      embedded: true,
-      onPop: _backToHub,
-      showMatch: showMatch,
-      matchLabel: matchLabel,
-      matchOk: phaseData.matchOk,
-      onMatch: onMatch,
-      onEdit: canEdit
-          ? () => setState(() {
-                _mode = _PhaseMode.wizard;
-              })
-          : null,
-      onRefresh: loadDocument,
-    );
   }
 
   @override
@@ -203,62 +157,74 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
     if (doc == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Отпуск и приёмка')),
-        body: Center(child: loading ? const CircularProgressIndicator() : const Text('Нет данных')),
+        body: Center(
+          child: loading
+              ? const CircularProgressIndicator()
+              : const Text('Нет данных'),
+        ),
       );
     }
 
     final d = doc!;
-    final matchCtx = _readyToMatch(d);
-    final phaseKey = _phase ?? matchCtx?.apiPhase;
 
-    if (_mode == _PhaseMode.wizard && phaseKey != null) {
-      final phase = _phaseData(d, phaseKey);
+    if (_mode == _PhaseMode.wizard && _phase != null) {
+      final phase = _phaseData(d, _phase!);
       return GoodsLineWizardScreen(
         api: widget.api,
         issueId: widget.issueId,
-        phase: phaseKey,
+        phase: _phase!,
         isEmployee: false,
-        phaseTitle: _phaseTitle(phaseKey),
+        phaseTitle: _phaseTitle(_phase!),
         initialLines: [...phase.adminLines],
         pendingPhotos: pendingPhotos,
         embedded: true,
         eventName: d.eventName,
-        onSaved: _onSubmitted,
+        onSaved: _onMatched,
         onPop: _backToHub,
       );
     }
 
-    if (_mode == _PhaseMode.review && phaseKey != null) {
-      final phase = _phaseData(d, phaseKey);
-      final onMatch = phaseKey == 'issue' && d.actions.matchIssue
-          ? _matchIssue
-          : phaseKey == 'receive' && d.actions.matchReceive
-              ? _matchReceive
-              : null;
-      return _buildReview(
-        apiPhase: phaseKey,
-        title: _phaseTitle(phaseKey),
-        phaseData: phase,
-        showMatch: onMatch != null,
-        matchLabel: phaseKey == 'receive' ? 'Сверить приёмку' : 'Сверить отпуск',
-        onMatch: onMatch,
+    if (_mode == _PhaseMode.review && _phase != null) {
+      return GoodsPhaseReviewScreen(
+        api: widget.api,
+        issueId: widget.issueId,
+        phase: _phase!,
+        phaseTitle: _phaseTitle(_phase!),
+        isEmployee: false,
+        eventName: d.eventName,
+        embedded: true,
+        onPop: _backToHub,
+        // Сверка уже была на wizard; review — только просмотр.
+        showMatch: false,
+        onMatch: null,
+        onEdit: null,
+        onRefresh: loadDocument,
       );
     }
 
-    final process = GoodsDocumentProcess(state: d.state, eventStatus: d.eventStatus);
+    final process =
+        GoodsDocumentProcess(state: d.state, eventStatus: d.eventStatus);
     final actions = d.actions;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Отпуск и приёмка'),
-        actions: [IconButton(onPressed: loadDocument, icon: const Icon(Icons.refresh_rounded))],
+        actions: [
+          IconButton(
+            onPressed: loadDocument,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Text(d.name, style: Theme.of(context).textTheme.titleLarge),
           Text('${d.eventName} · ${d.employeeName}'),
-          Text(issueStateRu(d.state), style: Theme.of(context).textTheme.bodyMedium),
+          Text(
+            issueStateRu(d.state),
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
           const SizedBox(height: 12),
           if (d.state != 'cancel') ProcessPipelineBar(plan: process.plan),
           const SizedBox(height: 12),
@@ -267,9 +233,15 @@ class _GoodsDocumentAdminScreenState extends State<GoodsDocumentAdminScreen>
             runSpacing: 8,
             children: [
               if (actions.startReceive)
-                FilledButton(onPressed: _startReceive, child: const Text('Начать приёмку')),
+                FilledButton(
+                  onPressed: _startReceive,
+                  child: const Text('Начать приёмку'),
+                ),
               if (actions.fillReceiveStock)
-                OutlinedButton(onPressed: _fillStock, child: const Text('Остатки площадки')),
+                OutlinedButton(
+                  onPressed: _fillStock,
+                  child: const Text('Остатки площадки'),
+                ),
             ],
           ),
           const SizedBox(height: 16),
