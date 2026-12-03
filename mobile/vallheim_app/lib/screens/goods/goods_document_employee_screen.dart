@@ -10,7 +10,11 @@ import 'goods_document_mixin.dart';
 
 enum _PhaseMode { hub, wizard, review }
 
-/// Экран сотрудника: только свой ввод (wizard с фото). Без блоков директора.
+/// Сотрудник: один экран на этап.
+///
+/// Пока этап можно править → [wizard] (ввод строк/фото).
+/// После сверки / когда править нельзя → [review] (просмотр).
+/// Назад из этапа → на мероприятие (не промежуточный hub).
 class GoodsDocumentEmployeeScreen extends StatefulWidget {
   const GoodsDocumentEmployeeScreen({
     super.key,
@@ -21,6 +25,7 @@ class GoodsDocumentEmployeeScreen extends StatefulWidget {
 
   final VallheimApi api;
   final int issueId;
+
   /// `issue` | `receive` — сразу открыть этап с экрана мероприятия.
   final String? preferPhase;
 
@@ -54,7 +59,6 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
       return;
     }
     final d = doc!;
-    // После сверки — сразу просмотр (не пустой hub).
     if (d.issue.canEditEmp ||
         d.state == 'draft' ||
         d.issue.empLines.isNotEmpty ||
@@ -74,29 +78,46 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
     return apiPhase == 'receive' ? d.receive : d.issue;
   }
 
-  String _phaseTitle(String apiPhase) => apiPhase == 'receive' ? 'Приёмка' : 'Отпуск';
+  String _phaseTitle(String apiPhase) =>
+      apiPhase == 'receive' ? 'Приёмка' : 'Отпуск';
 
-  void _backToHub() {
-    setState(() {
-      _phase = null;
-      _mode = _PhaseMode.hub;
-    });
+  bool _canEditPhase(GoodsDocument d, String apiPhase, GoodsDocumentPhase phase) {
+    if (apiPhase == 'issue') {
+      return phase.canEditEmp || d.state == 'draft';
+    }
+    return phase.canEditEmp;
+  }
+
+  bool _hasPhaseContent(GoodsDocumentPhase phase) {
+    return phase.empLines.isNotEmpty || phase.matchOk;
+  }
+
+  /// Назад из wizard/review — сразу к мероприятию, без лишнего hub.
+  void _leaveDocument() {
+    if (!mounted) return;
+    Navigator.of(context).maybePop();
   }
 
   void _openPhase(String apiPhase) {
     final d = doc!;
     final phase = _phaseData(d, apiPhase);
-    final hasOwn = phase.empLines.isNotEmpty;
-    final canEdit = phase.canEditEmp || (apiPhase == 'issue' && d.state == 'draft');
+    final canEdit = _canEditPhase(d, apiPhase, phase);
+    final hasContent = _hasPhaseContent(phase);
 
-    if (apiPhase == 'receive' && !phase.started && !hasOwn && !phase.canEditEmp) {
+    if (apiPhase == 'receive' &&
+        !phase.started &&
+        !hasContent &&
+        !phase.canEditEmp) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Приёмка откроется после закрытия мероприятия')),
+        const SnackBar(
+          content: Text('Приёмка откроется после закрытия мероприятия'),
+        ),
       );
       return;
     }
 
-    if (canEdit && !hasOwn && !phase.matchOk) {
+    // Правило: править можно → wizard; иначе при наличии данных → review.
+    if (canEdit) {
       setState(() {
         _phase = apiPhase;
         _mode = _PhaseMode.wizard;
@@ -104,8 +125,7 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
       return;
     }
 
-    // Есть свои строки / сверка прошла / уже проведено — экран просмотра как у склада.
-    if (hasOwn || phase.matchOk || !canEdit) {
+    if (hasContent || phase.started) {
       setState(() {
         _phase = apiPhase;
         _mode = _PhaseMode.review;
@@ -118,8 +138,8 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
     );
   }
 
-  Future<void> _onSubmitted() async {
-    // Строки/фото уже уходили на сервер при каждой галочке / фото.
+  /// После сверки (poll / onSaved) — только просмотр.
+  Future<void> _onMatchedOrSubmitted() async {
     await loadDocument();
     if (!mounted) return;
     setState(() => _mode = _PhaseMode.review);
@@ -130,7 +150,11 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
     if (doc == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Мой отпуск')),
-        body: Center(child: loading ? const CircularProgressIndicator() : const Text('Нет данных')),
+        body: Center(
+          child: loading
+              ? const CircularProgressIndicator()
+              : const Text('Нет данных'),
+        ),
       );
     }
 
@@ -148,13 +172,12 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
         pendingPhotos: pendingPhotos,
         embedded: true,
         eventName: d.eventName,
-        onSaved: _onSubmitted,
-        onPop: _backToHub,
+        onSaved: _onMatchedOrSubmitted,
+        onPop: _leaveDocument,
       );
     }
 
     if (_mode == _PhaseMode.review && _phase != null) {
-      final phase = _phaseData(d, _phase!);
       return GoodsPhaseReviewScreen(
         api: widget.api,
         issueId: widget.issueId,
@@ -163,20 +186,23 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
         isEmployee: true,
         eventName: d.eventName,
         embedded: true,
-        onPop: _backToHub,
-        onEdit: phase.canEditEmp
-            ? () => setState(() {
-                  _mode = _PhaseMode.wizard;
-                })
-            : null,
+        onPop: _leaveDocument,
+        // После сверки править нельзя — без кнопки «Изменить».
+        onEdit: null,
         onRefresh: loadDocument,
       );
     }
 
+    // Fallback hub: только если этап так и не открылся.
     return Scaffold(
       appBar: AppBar(
         title: const Text('Мой отпуск'),
-        actions: [IconButton(onPressed: loadDocument, icon: const Icon(Icons.refresh_rounded))],
+        actions: [
+          IconButton(
+            onPressed: loadDocument,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
