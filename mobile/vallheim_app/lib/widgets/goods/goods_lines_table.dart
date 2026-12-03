@@ -83,7 +83,7 @@ class GoodsLinesTable extends StatelessWidget {
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, index) {
                     final row = rows[index];
-                    final selected = !row.unmatched && selectedIndex == index;
+                    final selected = selectedIndex == index;
                     final nameStyle = theme.textTheme.bodyLarge?.copyWith(
                       fontWeight: selected || row.unmatched ? FontWeight.w600 : null,
                       color: row.unmatched ? theme.colorScheme.error : null,
@@ -138,11 +138,13 @@ class GoodsLinesTable extends StatelessWidget {
                       ),
                     );
 
-                    if (onRowTap == null || row.unmatched) return tile;
+                    if (onRowTap == null) return tile;
 
                     return Material(
                       color: selected
-                          ? theme.colorScheme.primaryContainer.withValues(alpha: 0.35)
+                          ? (row.unmatched
+                              ? theme.colorScheme.errorContainer.withValues(alpha: 0.45)
+                              : theme.colorScheme.primaryContainer.withValues(alpha: 0.35))
                           : Colors.transparent,
                       child: InkWell(
                         onTap: () => onRowTap!(index),

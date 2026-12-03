@@ -12,6 +12,7 @@ import 'goods_lines_summary_screen.dart';
 import 'goods_lines_table.dart';
 
 /// Просмотр отправленного отпуска/приёмки: фото строки сверху, таблица снизу.
+/// Директор видит красные строки сверки и может их открыть; сверка гоняется автоматом.
 class GoodsPhaseReviewScreen extends StatefulWidget {
   const GoodsPhaseReviewScreen({
     super.key,
@@ -27,6 +28,7 @@ class GoodsPhaseReviewScreen extends StatefulWidget {
     this.matchLabel,
     this.matchOk = false,
     this.onMatch,
+    this.autoMatch = true,
     this.onPop,
     this.embedded = false,
   });
@@ -43,6 +45,8 @@ class GoodsPhaseReviewScreen extends StatefulWidget {
   final String? matchLabel;
   final bool matchOk;
   final Future<void> Function()? onMatch;
+  /// Автосверка при появлении/смене строк обеих сторон (только склад/директор).
+  final bool autoMatch;
   final VoidCallback? onPop;
   final bool embedded;
 
@@ -57,11 +61,13 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
   Uint8List? _photoBytes;
   bool _photoLoading = false;
   bool _matchBusy = false;
+  String? _matchBanner;
   final Map<int, Uint8List> _photoCache = {};
   final Map<int, String> _empWriteDates = {};
   Timer? _pollTimer;
-  /// 0 — свои строки, 1 — live сотрудника (только склад).
+  /// 0 — свои/сверка, 1 — live сотрудника (только склад).
   int _viewTab = 0;
+  String? _lastAutoMatchFp;
 
   @override
   void initState() {
@@ -104,8 +110,12 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
         _doc = next;
         _loading = false;
       });
-      _invalidateStaleEmpPhotos(prevEmp, (widget.phase == 'receive' ? next.receive : next.issue).empLines);
-      await _loadPhotoForIndex(_selectedIndex);
+      _invalidateStaleEmpPhotos(
+        prevEmp,
+        (widget.phase == 'receive' ? next.receive : next.issue).empLines,
+      );
+      await _loadSelectionVisual();
+      unawaited(_maybeAutoMatch(next));
     } on ApiException catch (e) {
       if (!mounted) return;
       if (!quiet) {
@@ -116,6 +126,18 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
       if (!mounted) return;
       if (!quiet) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _maybeAutoMatch(GoodsDocument doc) async {
+    if (!widget.autoMatch || widget.isEmployee || widget.onMatch == null) return;
+    if (_matchBusy) return;
+    final phase = widget.phase == 'receive' ? doc.receive : doc.issue;
+    if (phase.matchOk) return;
+    if (phase.empLines.isEmpty || phase.adminLines.isEmpty) return;
+    final fp = _linesFingerprint(doc);
+    if (fp == _lastAutoMatchFp) return;
+    _lastAutoMatchFp = fp;
+    await _runMatch(quiet: true);
   }
 
   void _invalidateStaleEmpPhotos(
@@ -145,7 +167,7 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
     return widget.phase == 'receive' ? d.receive : d.issue;
   }
 
-  List<Map<String, dynamic>> get _lines {
+  List<Map<String, dynamic>> get _ownLines {
     final phase = _phaseData;
     if (phase == null) return [];
     return widget.isEmployee ? phase.empLines : phase.adminLines;
@@ -153,18 +175,40 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
 
   List<Map<String, dynamic>> get _empLines => _phaseData?.empLines ?? [];
 
+  int? _empLineIdForMatch(Map<String, dynamic> row) {
+    final productId = row['product_id'];
+    final empG = toGramsInt((row['qty_employee'] as num?)?.toDouble() ?? 0);
+    final status = '${row['status']}';
+    for (final emp in _empLines) {
+      if (emp['product_id'] != productId) continue;
+      final g = toGramsInt((emp['qty'] as num?)?.toDouble() ?? 0);
+      if (status == 'extra' || status == 'mismatch' || empG == 0 || g == empG) {
+        if (empG == 0 || g == empG || status == 'extra') {
+          return emp['id'] as int?;
+        }
+      }
+    }
+    // fallback: first emp line with same product
+    for (final emp in _empLines) {
+      if (emp['product_id'] == productId) return emp['id'] as int?;
+    }
+    return null;
+  }
+
   List<GoodsLineSummaryRow> get _rows {
-    final own = _lines
-        .map(
-          (l) => GoodsLineSummaryRow(
-            name: plainProductName(
-              '${l['product_name'] ?? ''}',
-              productId: l['product_id'] as int?,
-            ),
-            grams: toGramsInt((l['qty'] as num?)?.toDouble() ?? 0),
+    final own = <GoodsLineSummaryRow>[];
+    for (final l in _ownLines) {
+      own.add(
+        GoodsLineSummaryRow(
+          name: plainProductName(
+            '${l['product_name'] ?? ''}',
+            productId: l['product_id'] as int?,
           ),
-        )
-        .toList();
+          grams: toGramsInt((l['qty'] as num?)?.toDouble() ?? 0),
+          productId: l['product_id'] as int?,
+        ),
+      );
+    }
     final phase = _phaseData;
     if (phase == null || phase.matchOk || phase.match.isEmpty) return own;
     for (final row in phase.match) {
@@ -188,30 +232,45 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
           grams: adminG,
           unmatched: true,
           note: 'нет у сотрудника',
+          productId: row['product_id'] as int?,
+          matchStatus: status,
+          adminGrams: adminG,
+          empGrams: empG,
+          empLineId: _empLineIdForMatch(row),
         ),
       'extra' => GoodsLineSummaryRow(
           name: name,
           grams: empG,
           unmatched: true,
           note: 'нет у склада',
+          productId: row['product_id'] as int?,
+          matchStatus: status,
+          adminGrams: adminG,
+          empGrams: empG,
+          empLineId: _empLineIdForMatch(row),
         ),
       _ => GoodsLineSummaryRow(
           name: name,
           grams: empG != 0 ? empG : adminG,
           unmatched: true,
           note: 'склад ${gramsInt.format(adminG)} г ≠ ${gramsInt.format(empG)} г',
+          productId: row['product_id'] as int?,
+          matchStatus: status,
+          adminGrams: adminG,
+          empGrams: empG,
+          empLineId: _empLineIdForMatch(row),
         ),
     };
   }
 
   int get _totalGramsInt =>
-      _lines.fold<int>(0, (s, l) => s + toGramsInt((l['qty'] as num?)?.toDouble() ?? 0));
+      _ownLines.fold<int>(0, (s, l) => s + toGramsInt((l['qty'] as num?)?.toDouble() ?? 0));
 
   Map<String, dynamic>? _empLineForAdminIndex(int index) {
     final used = <int>{};
     Map<String, dynamic>? found;
-    for (var i = 0; i < _lines.length && i <= index; i++) {
-      final line = _lines[i];
+    for (var i = 0; i < _ownLines.length && i <= index; i++) {
+      final line = _ownLines[i];
       final productId = line['product_id'] as int?;
       final qty = toGramsInt((line['qty'] as num?)?.toDouble() ?? 0);
       Map<String, dynamic>? match;
@@ -229,8 +288,28 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
     return found;
   }
 
-  Future<void> _loadPhotoForIndex(int index) async {
-    final lines = _lines;
+  Future<void> _loadSelectionVisual() async {
+    final rows = _rows;
+    if (rows.isEmpty) {
+      if (mounted) setState(() => _photoBytes = null);
+      return;
+    }
+    if (_selectedIndex >= rows.length) {
+      _selectedIndex = rows.length - 1;
+    }
+    await _loadVisualForRow(rows[_selectedIndex], _selectedIndex);
+  }
+
+  Future<void> _loadVisualForRow(GoodsLineSummaryRow row, int index) async {
+    if (row.unmatched) {
+      await _loadUnmatchedVisual(row);
+      return;
+    }
+    await _loadOwnPhotoAt(index);
+  }
+
+  Future<void> _loadOwnPhotoAt(int index) async {
+    final lines = _ownLines;
     if (index < 0 || index >= lines.length) {
       if (mounted) setState(() => _photoBytes = null);
       return;
@@ -244,7 +323,28 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
       if (mounted) setState(() => _photoBytes = null);
       return;
     }
-    final lineId = photoLine['id'] as int;
+    await _setPhotoFromLineId(photoLine['id'] as int);
+  }
+
+  Future<void> _loadUnmatchedVisual(GoodsLineSummaryRow row) async {
+    final empId = row.empLineId;
+    if (empId != null) {
+      Map<String, dynamic>? emp;
+      for (final l in _empLines) {
+        if (l['id'] == empId) {
+          emp = l;
+          break;
+        }
+      }
+      if (emp != null && emp['has_photo'] == true) {
+        await _setPhotoFromLineId(empId);
+        return;
+      }
+    }
+    if (mounted) setState(() => _photoBytes = null);
+  }
+
+  Future<void> _setPhotoFromLineId(int lineId) async {
     if (_photoCache.containsKey(lineId)) {
       if (mounted) setState(() => _photoBytes = _photoCache[lineId]);
       return;
@@ -260,9 +360,10 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
   }
 
   Future<void> _selectIndex(int index) async {
-    if (index < 0 || index >= _lines.length) return;
+    final rows = _rows;
+    if (index < 0 || index >= rows.length) return;
     setState(() => _selectedIndex = index);
-    await _loadPhotoForIndex(index);
+    await _loadVisualForRow(rows[index], index);
   }
 
   Future<void> _goPrev() async {
@@ -271,23 +372,51 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
   }
 
   Future<void> _goNext() async {
-    if (_selectedIndex >= _lines.length - 1) return;
+    final rows = _rows;
+    if (_selectedIndex >= rows.length - 1) return;
     await _selectIndex(_selectedIndex + 1);
   }
 
-  Future<void> _runMatch() async {
+  Future<void> _runMatch({bool quiet = false}) async {
     if (widget.onMatch == null || _matchBusy) return;
     if ((_phaseData?.matchOk ?? widget.matchOk) == true) return;
-    setState(() => _matchBusy = true);
+    setState(() {
+      _matchBusy = true;
+      if (!quiet) _matchBanner = 'Сверка…';
+    });
     try {
       await widget.onMatch!();
       await widget.onRefresh?.call();
-      await _load();
-    } finally {
-      if (mounted) {
-        await _load();
-        setState(() => _matchBusy = false);
+      await _load(quiet: true);
+      if (!mounted) return;
+      final ok = _phaseData?.matchOk == true;
+      final bad = (_phaseData?.match ?? []).where((m) => '${m['status']}' != 'ok').length;
+      setState(() {
+        _matchBanner = ok
+            ? 'Сверено — товар на площадке'
+            : (bad > 0 ? 'Расхождение: $bad поз. Откройте красные строки' : 'Сверка не прошла');
+        // На расхождении сразу открываем первую красную.
+        if (!ok) {
+          final rows = _rows;
+          final firstRed = rows.indexWhere((r) => r.unmatched);
+          if (firstRed >= 0) _selectedIndex = firstRed;
+        }
+      });
+      if (!ok) await _loadSelectionVisual();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _matchBanner = e is ApiException ? e.message : 'Сверка не прошла';
+      });
+      await _load(quiet: true);
+      final rows = _rows;
+      final firstRed = rows.indexWhere((r) => r.unmatched);
+      if (firstRed >= 0) {
+        _selectedIndex = firstRed;
+        await _loadSelectionVisual();
       }
+    } finally {
+      if (mounted) setState(() => _matchBusy = false);
     }
   }
 
@@ -300,7 +429,36 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
   String _headerText(bool matchOk, int ownCount) {
     final own = '${gramsInt.format(_totalGramsInt)} г · $ownCount поз.';
     if (matchOk) return 'Сверено · $own';
+    final reds = _rows.where((r) => r.unmatched).length;
+    if (reds > 0) return 'Расхождения: $reds · $own';
     return own;
+  }
+
+  Widget _selectionCaption(GoodsLineSummaryRow? row) {
+    if (row == null || !row.unmatched) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    final admin = row.adminGrams ?? 0;
+    final emp = row.empGrams ?? 0;
+    final detail = switch (row.matchStatus) {
+      'missing' => 'Есть у склада (${gramsInt.format(admin)} г), нет у сотрудника',
+      'extra' => 'Есть у сотрудника (${gramsInt.format(emp)} г), нет у склада',
+      _ => 'Склад ${gramsInt.format(admin)} г · сотрудник ${gramsInt.format(emp)} г',
+    };
+    return Material(
+      color: theme.colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Text(
+          '${row.name}: $detail',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onErrorContainer,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -312,17 +470,19 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
       );
     }
 
-    final lines = _lines;
+    final ownLines = _ownLines;
     final rows = _rows;
-    if (_selectedIndex >= lines.length) {
-      _selectedIndex = lines.isEmpty ? 0 : lines.length - 1;
+    if (_selectedIndex >= rows.length) {
+      _selectedIndex = rows.isEmpty ? 0 : rows.length - 1;
     }
+    final selectedRow = rows.isEmpty ? null : rows[_selectedIndex];
 
     final phase = _phaseData;
     final matchOk = phase?.matchOk ?? widget.matchOk;
-    final canEdit = widget.onEdit != null;
+    final canEdit = widget.onEdit != null && !matchOk;
 
     final showPeerTab = !widget.isEmployee && !matchOk;
+    final banner = _matchBanner;
 
     return Scaffold(
       appBar: AppBar(
@@ -346,12 +506,30 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (banner != null && banner.isNotEmpty)
+            Material(
+              color: matchOk
+                  ? Colors.green.shade700
+                  : Theme.of(context).colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Text(
+                  banner,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: matchOk
+                            ? Colors.white
+                            : Theme.of(context).colorScheme.onErrorContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+            ),
           if (showPeerTab)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: SegmentedButton<int>(
                 segments: const [
-                  ButtonSegment(value: 0, label: Text('Склад')),
+                  ButtonSegment(value: 0, label: Text('Склад / сверка')),
                   ButtonSegment(value: 1, label: Text('Сотрудник · live')),
                 ],
                 selected: {_viewTab},
@@ -388,13 +566,14 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                 child: Text(
-                  _headerText(matchOk, lines.length),
+                  _headerText(matchOk, ownLines.length),
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                 ),
               ),
             ),
+            _selectionCaption(selectedRow),
             Expanded(
               flex: 2,
               child: Padding(
@@ -418,10 +597,14 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
                                 ),
                               )
                             : Center(
-                                child: Icon(
-                                  Icons.photo_camera_outlined,
-                                  size: 56,
-                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                child: Text(
+                                  selectedRow?.unmatched == true
+                                      ? (selectedRow?.note ?? 'Нет фото')
+                                      : 'Нет фото',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                        color: Colors.white70,
+                                      ),
                                 ),
                               ),
                   ),
@@ -437,7 +620,7 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
                     padding: const EdgeInsets.only(right: 72, bottom: 8),
                     child: GoodsLinesTable(
                       rows: rows,
-                      selectedIndex: lines.isEmpty ? null : _selectedIndex,
+                      selectedIndex: rows.isEmpty ? null : _selectedIndex,
                       onRowTap: _selectIndex,
                       compact: true,
                     ),
@@ -458,7 +641,7 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
                         FloatingActionButton(
                           heroTag: 'review_next',
                           onPressed:
-                              _selectedIndex >= lines.length - 1 ? null : _goNext,
+                              _selectedIndex >= rows.length - 1 ? null : _goNext,
                           tooltip: 'Следующая строка',
                           child: const Icon(Icons.keyboard_arrow_down_rounded),
                         ),
@@ -486,7 +669,7 @@ class _GoodsPhaseReviewScreenState extends State<GoodsPhaseReviewScreen> {
                             foregroundColor: matchOk
                                 ? Colors.white
                                 : Theme.of(context).colorScheme.onSecondaryContainer,
-                            onPressed: matchOk || _matchBusy ? null : _runMatch,
+                            onPressed: matchOk || _matchBusy ? null : () => _runMatch(),
                             child: _matchBusy
                                 ? const SizedBox(
                                     width: 22,

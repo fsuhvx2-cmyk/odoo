@@ -111,17 +111,10 @@ class _GoodsDocumentEmployeeScreenState extends State<GoodsDocumentEmployeeScree
   }
 
   Future<void> _onSubmitted() async {
-    final phase = _phase;
+    // Строки/фото уже уходили на сервер при каждой галочке / фото.
     await loadDocument();
     if (!mounted) return;
-    setState(() {
-      _mode = _PhaseMode.review;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(phase == 'receive' ? 'Приёмка сохранена' : 'Отпуск сохранён'),
-      ),
-    );
+    setState(() => _mode = _PhaseMode.review);
   }
 
   @override
