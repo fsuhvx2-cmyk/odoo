@@ -14,6 +14,13 @@ This file is the old path: official **Odoo 18 Windows installer** + PowerShell d
 
 PostgreSQL password was set during the Odoo installer; it is already in `odoo.conf`. You normally do not type it again.
 
+## Download
+
+Готовый бандл в репозитории: [`talaria-windows-bundle.zip`](./talaria-windows-bundle.zip)  
+(raw: `https://github.com/fsuhvx2-cmyk/odoo/raw/main/windows/talaria-windows-bundle.zip` — после merge в `main`).
+
+Пересборка: `windows/build_bundle.sh` → артефакт также в `windows/dist/` (папка в gitignore).
+
 ## Install (Admin PowerShell)
 
 1. Extract `talaria-windows-bundle.zip`

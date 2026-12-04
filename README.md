@@ -47,7 +47,8 @@ odoo/
 См. [`docker/README_RU.md`](docker/README_RU.md): `docker/up.sh` или `docker/up.ps1`.  
 Сборка zip: `docker/build_bundle.sh` → `docker/dist/talaria-docker-bundle.zip`.
 
-Legacy (Odoo Windows installer): [`windows/README_INSTALL_RU.md`](windows/README_INSTALL_RU.md).
+Legacy (Odoo Windows installer): [`windows/README_INSTALL_RU.md`](windows/README_INSTALL_RU.md),  
+бандл: [`windows/talaria-windows-bundle.zip`](windows/talaria-windows-bundle.zip).
 
 ## Документы
 
