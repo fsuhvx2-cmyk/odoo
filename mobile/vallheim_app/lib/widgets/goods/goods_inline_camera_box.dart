@@ -30,9 +30,13 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
     with WidgetsBindingObserver {
   CameraController? _controller;
   Future<void>? _init;
+  Future<void>? _openTask;
+  int _openGen = 0;
   bool _busy = false;
   String? _error;
   final _ingest = PhotoIngestService();
+
+  static List<CameraDescription>? _cachedCameras;
 
   bool get _hasPhoto => widget.photoBytes != null;
 
@@ -48,21 +52,31 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   @override
   void didUpdateWidget(covariant GoodsInlineCameraBox oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_hasPhoto && oldWidget.photoBytes == null) {
-      _close();
-    } else if (!_hasPhoto && oldWidget.photoBytes != null) {
+    // Снимок / следующая строка: поток не рвём — иначе web снова зовёт getUserMedia.
+    if (!_hasPhoto &&
+        oldWidget.photoBytes != null &&
+        _controller == null &&
+        _openTask == null) {
       _open();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
-      _close();
-    } else if (state == AppLifecycleState.resumed && !_hasPhoto) {
+    // Не гасим камеру на inactive: диалог разрешения / краткий blur
+    // иначе даёт цикл close → open → getUserMedia → снова запрос.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      if (_controller != null) {
+        _close();
+      }
+      return;
+    }
+    if (state == AppLifecycleState.resumed &&
+        !_hasPhoto &&
+        _controller == null &&
+        _openTask == null) {
       _open();
     }
   }
@@ -70,33 +84,64 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _openGen++;
     final c = _controller;
     _controller = null;
     _init = null;
+    _openTask = null;
     c?.dispose();
     super.dispose();
   }
 
   Future<void> takePhoto() => _shoot();
 
-  Future<void> _open() async {
+  Future<void> _open() {
+    if (_hasPhoto) return Future.value();
+    final pending = _openTask;
+    if (pending != null) return pending;
+    final task = _openOnce();
+    _openTask = task;
+    return task.whenComplete(() {
+      if (identical(_openTask, task)) _openTask = null;
+    });
+  }
+
+  Future<List<CameraDescription>> _cameras() async {
+    final cached = _cachedCameras;
+    if (cached != null && cached.isNotEmpty) return cached;
+    final cameras = await availableCameras();
+    _cachedCameras = cameras;
+    return cameras;
+  }
+
+  Future<void> _openOnce() async {
     if (!useLiveCameraPreview) {
-      setState(() {
-        _error = kIsWeb && !webLiveCameraSupported()
-            ? 'Откройте https://…:8443/app/ для камеры'
-            : 'Камера недоступна на этой платформе';
-      });
+      if (mounted) {
+        setState(() {
+          _error = kIsWeb && !webLiveCameraSupported()
+              ? 'Откройте https://…:8443/app/ для камеры'
+              : 'Камера недоступна на этой платформе';
+        });
+      }
       return;
     }
-    await _close();
-    if (!mounted) return;
-    setState(() {
-      _error = null;
-      _busy = false;
-    });
+    final existing = _controller;
+    if (existing != null && existing.value.isInitialized) {
+      if (mounted) setState(() => _error = null);
+      return;
+    }
+    final gen = ++_openGen;
+    await _close(bumpGen: false);
+    if (!mounted || gen != _openGen) return;
+    if (mounted) {
+      setState(() {
+        _error = null;
+        _busy = false;
+      });
+    }
     try {
-      final cameras = await availableCameras();
-      if (!mounted) return;
+      final cameras = await _cameras();
+      if (!mounted || gen != _openGen) return;
       if (cameras.isEmpty) {
         setState(() => _error = 'Камера не найдена');
         return;
@@ -107,7 +152,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
       );
       final controller = CameraController(
         cam,
-        kIsWeb ? ResolutionPreset.medium : ResolutionPreset.high,
+        kIsWeb ? ResolutionPreset.low : ResolutionPreset.medium,
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.jpeg,
       );
@@ -115,20 +160,24 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
       final init = controller.initialize();
       _init = init;
       await init;
-      if (!mounted || !identical(_controller, controller)) {
+      if (!mounted || gen != _openGen || !identical(_controller, controller)) {
         await controller.dispose();
+        if (identical(_controller, controller)) _controller = null;
         return;
       }
       setState(() {});
-    } catch (e) {
-      await _close();
-      if (mounted) {
-        setState(() => _error = 'Не удалось открыть камеру');
+    } catch (_) {
+      if (gen == _openGen) {
+        await _close(bumpGen: false);
+        if (mounted) {
+          setState(() => _error = 'Не удалось открыть камеру');
+        }
       }
     }
   }
 
-  Future<void> _close() async {
+  Future<void> _close({bool bumpGen = true}) async {
+    if (bumpGen) _openGen++;
     final c = _controller;
     _controller = null;
     _init = null;
@@ -156,6 +205,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
     }
     setState(() => _busy = true);
     try {
+      await _init;
       final file = await controller.takePicture();
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) return;
@@ -164,8 +214,8 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
         originalFileName: 'goods_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
       if (!mounted) return;
+      // Превью прячем через photoBytes; MediaStream оставляем для следующей строки.
       widget.onPhotoChanged(prepared.bytes);
-      await _close();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -216,7 +266,12 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
             child: CircularProgressIndicator(color: Colors.white70),
           );
         }
-        return SizedBox.expand(child: CameraPreview(c));
+        return SizedBox.expand(
+          child: KeyedSubtree(
+            key: ValueKey(c),
+            child: CameraPreview(c),
+          ),
+        );
       },
     );
   }
