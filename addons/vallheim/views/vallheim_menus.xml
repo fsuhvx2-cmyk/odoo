@@ -54,4 +54,11 @@
               parent="menu_vallheim_root"
               action="action_vallheim_settlement"
               sequence="40"/>
+
+    <menuitem id="menu_vallheim_company"
+              name="Филиал"
+              parent="menu_vallheim_root"
+              action="action_vallheim_company_settings"
+              sequence="90"
+              groups="vallheim.group_admin"/>
 </odoo>
