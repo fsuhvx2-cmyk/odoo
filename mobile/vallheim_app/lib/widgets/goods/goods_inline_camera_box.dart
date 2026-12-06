@@ -52,9 +52,11 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   @override
   void didUpdateWidget(covariant GoodsInlineCameraBox oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_hasPhoto && oldWidget.photoBytes == null) {
-      _close();
-    } else if (!_hasPhoto && oldWidget.photoBytes != null) {
+    // Снимок / следующая строка: поток не рвём — иначе web снова зовёт getUserMedia.
+    if (!_hasPhoto &&
+        oldWidget.photoBytes != null &&
+        _controller == null &&
+        _openTask == null) {
       _open();
     }
   }
@@ -121,6 +123,11 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
               : 'Камера недоступна на этой платформе';
         });
       }
+      return;
+    }
+    final existing = _controller;
+    if (existing != null && existing.value.isInitialized) {
+      if (mounted) setState(() => _error = null);
       return;
     }
     final gen = ++_openGen;
@@ -207,8 +214,8 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
         originalFileName: 'goods_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
       if (!mounted) return;
+      // Превью прячем через photoBytes; MediaStream оставляем для следующей строки.
       widget.onPhotoChanged(prepared.bytes);
-      await _close();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
