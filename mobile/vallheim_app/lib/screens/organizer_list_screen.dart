@@ -65,6 +65,18 @@ class _OrganizerListScreenState extends State<OrganizerListScreen> {
     });
   }
 
+  Future<void> _create() async {
+    final created = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => _OrganizerCreateSheet(api: widget.api),
+    );
+    if (created == true) {
+      await _load(search: _search.text.trim().isEmpty ? null : _search.text.trim());
+    }
+  }
+
   Future<void> _openDetail(int id) async {
     try {
       final detail = await widget.api.organizerGet(id);
@@ -194,52 +206,72 @@ class _OrganizerListScreenState extends State<OrganizerListScreen> {
       );
     }
 
-    return Column(
+    return Stack(
       children: [
-        _searchBar(),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: () => _load(search: _search.text.trim().isEmpty ? null : _search.text.trim()),
-            child: items.isEmpty
-                ? ListView(
-                    children: const [
-                      SizedBox(height: 120),
-                      Center(child: Text('Организаторов нет')),
-                    ],
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                    itemCount: items.length,
-                    itemBuilder: (ctx, i) {
-                      final org = items[i];
-                      final phone = '${org['phone']}';
-                      return FadeSlideIn(
-                        index: i,
-                        child: PressableCard(
-                          onTap: () => _openDetail(org['id'] as int),
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              child: Text(
-                                '${org['name']}'.isNotEmpty ? '${org['name']}'.substring(0, 1) : '?',
+        Column(
+          children: [
+            _searchBar(),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () =>
+                    _load(search: _search.text.trim().isEmpty ? null : _search.text.trim()),
+                child: items.isEmpty
+                    ? ListView(
+                        children: const [
+                          SizedBox(height: 120),
+                          Center(child: Text('Организаторов нет')),
+                        ],
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+                        itemCount: items.length,
+                        itemBuilder: (ctx, i) {
+                          final org = items[i];
+                          final phone = '${org['phone']}';
+                          return FadeSlideIn(
+                            index: i,
+                            child: PressableCard(
+                              onTap: () => _openDetail(org['id'] as int),
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  child: Text(
+                                    '${org['name']}'.isNotEmpty
+                                        ? '${org['name']}'.substring(0, 1)
+                                        : '?',
+                                  ),
+                                ),
+                                title: Text('${org['name']}'),
+                                subtitle: Text(
+                                  [
+                                    org['code'],
+                                    if (phone.isNotEmpty) phone,
+                                    if ((org['event_count'] as num? ?? 0) > 0)
+                                      '${org['event_count']} мероприятий',
+                                  ].where((x) => x != null && '$x'.isNotEmpty).join(' · '),
+                                ),
+                                trailing: phone.isNotEmpty
+                                    ? Icon(
+                                        Icons.phone_outlined,
+                                        color: Theme.of(context).colorScheme.primary,
+                                      )
+                                    : null,
                               ),
                             ),
-                            title: Text('${org['name']}'),
-                            subtitle: Text(
-                              [
-                                org['code'],
-                                if (phone.isNotEmpty) phone,
-                                if ((org['event_count'] as num? ?? 0) > 0)
-                                  '${org['event_count']} мероприятий',
-                              ].where((x) => x != null && '$x'.isNotEmpty).join(' · '),
-                            ),
-                            trailing: phone.isNotEmpty
-                                ? Icon(Icons.phone_outlined, color: Theme.of(context).colorScheme.primary)
-                                : null,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                          );
+                        },
+                      ),
+              ),
+            ),
+          ],
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: FloatingActionButton.extended(
+            heroTag: 'organizer-create',
+            onPressed: _create,
+            icon: const Icon(Icons.add),
+            label: const Text('Организатор'),
           ),
         ),
       ],
@@ -255,6 +287,121 @@ class _OrganizerListScreenState extends State<OrganizerListScreen> {
         actions: [IconButton(onPressed: () => _load(), icon: const Icon(Icons.refresh_rounded))],
       ),
       body: _body(),
+    );
+  }
+}
+
+class _OrganizerCreateSheet extends StatefulWidget {
+  const _OrganizerCreateSheet({required this.api});
+
+  final VallheimApi api;
+
+  @override
+  State<_OrganizerCreateSheet> createState() => _OrganizerCreateSheetState();
+}
+
+class _OrganizerCreateSheetState extends State<_OrganizerCreateSheet> {
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
+  final _telegram = TextEditingController();
+  final _notes = TextEditingController();
+  bool busy = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    _telegram.dispose();
+    _notes.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_name.text.trim().isEmpty) {
+      _toast('Укажите имя');
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      await widget.api.organizerCreate({
+        'name': _name.text.trim(),
+        'phone': _phone.text.trim(),
+        'telegram': _telegram.text.trim(),
+        'notes': _notes.text.trim(),
+      });
+      if (mounted) Navigator.pop(context, true);
+    } on ApiException catch (e) {
+      _toast(e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Новый организатор', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _name,
+            autofocus: true,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Имя',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _phone,
+            textInputAction: TextInputAction.next,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(
+              labelText: 'Телефон',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _telegram,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Telegram',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _notes,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Заметки',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: busy ? null : _save,
+            child: busy
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Создать'),
+          ),
+        ],
+      ),
     );
   }
 }
