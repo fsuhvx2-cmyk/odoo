@@ -147,6 +147,7 @@
                         <field name="rent_split"/>
                         <field name="rent_split_mode" invisible="not rent_split"/>
                         <field name="goods_share_percent"/>
+                        <field name="card_fee_percent"/>
                         <field name="partner_settlement_due"/>
                         <field name="partner_settlement_paid"/>
                         <field name="partner_settlement_status"/>
@@ -157,6 +158,7 @@
                         <field name="turnover"/>
                         <field name="markup_plus"/>
                         <field name="settlement_goods"/>
+                        <field name="card_fee_amount"/>
                         <field name="director_due"/>
                         <field name="employee_earn"/>
                         <field name="tasting_value"/>
@@ -165,7 +167,8 @@
                         ТО = сумма отпуска − сумма после мероприятия.
                         Плюс = касса − ТО (наценка площадки, сотруднику).
                         К расчёту = ТО × долю (обычно 60%).
-                        Итого директору = к расчёту + аренда (если аренду не платил сам сотрудник).
+                        Комиссия терминала = карта × % (уходит директору).
+                        Итого директору = к расчёту + аренда (по статусу «кто платит») + комиссия терминала.
                         Заработок сотрудника = касса − итого директору.
                     </p>
                     <notebook>
@@ -255,6 +258,7 @@
                         <field name="share_percent"/>
                         <field name="goods_due"/>
                         <field name="rent_in_due"/>
+                        <field name="card_fee_in_due"/>
                         <field name="director_due"/>
                         <field name="total_payout"/>
                         <field name="currency_id" invisible="1"/>

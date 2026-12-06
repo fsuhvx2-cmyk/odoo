@@ -113,6 +113,20 @@ class _SettlementScreenState extends State<SettlementScreen> {
                     (data!['goods_due'] as num?)?.toDouble() ?? 0,
                   ),
                 ),
+                if (((data!['rent_in_due'] as num?)?.toDouble() ?? 0) != 0)
+                  _row(
+                    'Аренда',
+                    money.format(
+                      (data!['rent_in_due'] as num?)?.toDouble() ?? 0,
+                    ),
+                  ),
+                if (((data!['card_fee_in_due'] as num?)?.toDouble() ?? 0) != 0)
+                  _row(
+                    'Комиссия терминала${data!['card_fee_percent'] != null ? ' (${data!['card_fee_percent']}%)' : ''}',
+                    money.format(
+                      (data!['card_fee_in_due'] as num?)?.toDouble() ?? 0,
+                    ),
+                  ),
                 _row(
                   'Директору',
                   money.format(

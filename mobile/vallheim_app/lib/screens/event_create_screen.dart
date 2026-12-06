@@ -36,8 +36,10 @@ class _EventCreateScreenState extends State<EventCreateScreen> with ProcessScree
   String rentPaidBy = 'pending';
   double rentAmount = 0;
   double goodsSharePercent = 60;
+  double cardFeePercent = 0;
   final notes = TextEditingController();
   final shareCtrl = TextEditingController(text: '60');
+  final cardFeeCtrl = TextEditingController(text: '0');
   bool loading = true;
 
   static const _appStatuses = {
@@ -67,6 +69,7 @@ class _EventCreateScreenState extends State<EventCreateScreen> with ProcessScree
   void dispose() {
     notes.dispose();
     shareCtrl.dispose();
+    cardFeeCtrl.dispose();
     super.dispose();
   }
 
@@ -209,6 +212,7 @@ class _EventCreateScreenState extends State<EventCreateScreen> with ProcessScree
       'rent_paid_by': rentPaidBy,
       'rent_amount': rentAmount,
       'goods_share_percent': goodsSharePercent,
+      'card_fee_percent': cardFeePercent,
       'notes': notes.text.trim(),
     };
     if (titlePick!['is_new'] == true || (titlePick!['id'] as int? ?? 0) == 0) {
@@ -345,9 +349,19 @@ class _EventCreateScreenState extends State<EventCreateScreen> with ProcessScree
                 const SizedBox(height: 12),
                 TextField(
                   controller: shareCtrl,
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(labelText: 'Доля ТО к расчёту, %'),
                   onChanged: (v) => goodsSharePercent = double.tryParse(v.replaceAll(',', '.')) ?? 60,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: cardFeeCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Комиссия терминала, %',
+                    helperText: 'От суммы карты, уходит директору',
+                  ),
+                  onChanged: (v) => cardFeePercent = double.tryParse(v.replaceAll(',', '.')) ?? 0,
                 ),
                 const SizedBox(height: 12),
                 TextField(
