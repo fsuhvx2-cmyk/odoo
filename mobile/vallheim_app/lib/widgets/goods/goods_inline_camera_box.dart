@@ -150,10 +150,10 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
         (c) => c.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
-      // Не low: качество снимка должно оставаться читаемым.
+      // Не используем low/medium: на весах и этикетках должны читаться детали.
       final controller = CameraController(
         cam,
-        kIsWeb ? ResolutionPreset.medium : ResolutionPreset.high,
+        ResolutionPreset.high,
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.jpeg,
       );
@@ -186,6 +186,12 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
       try {
         await c.dispose();
       } catch (_) {}
+      // camera_web останавливает MediaStream синхронно, но браузер освобождает
+      // устройство позже. Без паузы следующий controller получает старый кадр
+      // или чёрный preview: https://github.com/flutter/flutter/issues/183390
+      if (kIsWeb) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
     }
     if (mounted) setState(() {});
   }
@@ -199,9 +205,9 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_error ?? 'Камера не готова')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(_error ?? 'Камера не готова')));
       }
       return;
     }
@@ -216,9 +222,11 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
         originalFileName: 'goods_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
       if (!mounted) return;
-      widget.onPhotoChanged(prepared.bytes);
-      // Закрываем поток сразу: иначе на следующей строке висит прошлый кадр.
+      // Сначала полностью освобождаем web MediaStream и лишь затем публикуем
+      // фото в форму. Тогда галочка не может пересоздать камеру во время dispose.
       await _close();
+      if (!mounted) return;
+      widget.onPhotoChanged(prepared.bytes);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -257,7 +265,9 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
       );
     }
     if (c == null || _init == null) {
-      return const Center(child: CircularProgressIndicator(color: Colors.white70));
+      return const Center(
+        child: CircularProgressIndicator(color: Colors.white70),
+      );
     }
     return FutureBuilder<void>(
       future: _init,
@@ -269,10 +279,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
           );
         }
         return SizedBox.expand(
-          child: KeyedSubtree(
-            key: ValueKey(c),
-            child: CameraPreview(c),
-          ),
+          child: KeyedSubtree(key: ValueKey(c), child: CameraPreview(c)),
         );
       },
     );
