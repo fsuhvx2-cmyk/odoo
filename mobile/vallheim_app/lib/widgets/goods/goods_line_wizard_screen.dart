@@ -94,6 +94,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   String? _photoFilename;
   String? _localKey;
   final _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
+  int _formRevision = 0;
 
   List<Map<String, dynamic>> _peerLines = [];
   bool _matchOk = false;
@@ -131,6 +132,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   }
 
   void _resetEmptyForm() {
+    _formRevision++;
     _nameCtrl.text = '';
     _qtyCtrl.text = '';
     _productId = null;
@@ -357,11 +359,12 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   }
 
   Future<void> _loadPrefsIntoForm() async {
+    final revision = ++_formRevision;
     final prefs = await GoodsEntryPrefs.load(
       phase: widget.phase,
       employee: widget.isEmployee,
     );
-    if (!mounted) return;
+    if (!mounted || revision != _formRevision) return;
     setState(() {
       _nameCtrl.text = prefs.name;
       _qtyCtrl.text = '';
@@ -383,6 +386,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   }
 
   void _loadLineIntoForm(_GoodsLineEntry line) {
+    final revision = ++_formRevision;
     setState(() {
       _productId = line.productId;
       _nameCtrl.text = line.productName;
@@ -393,14 +397,19 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       _formDirty = false;
     });
     if (_photoBytes == null && line.hasPhoto && line.id != null && widget.isEmployee) {
-      _loadServerPhoto(line.id!);
+      _loadServerPhoto(line.id!, revision);
     }
   }
 
-  Future<void> _loadServerPhoto(int lineId) async {
+  Future<void> _loadServerPhoto(int lineId, int revision) async {
     try {
       final bytes = await widget.api.issueLinePhoto(lineId);
-      if (bytes != null && bytes.isNotEmpty && mounted) {
+      if (bytes != null &&
+          bytes.isNotEmpty &&
+          mounted &&
+          revision == _formRevision &&
+          _isEditing &&
+          _lines[_editIndex!].id == lineId) {
         setState(() => _photoBytes = bytes);
       }
     } catch (_) {}
@@ -595,9 +604,20 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       setState(() => _editIndex = _lines.length - 1);
       return true;
     }
-    setState(() => _editIndex = null);
-    await _loadPrefsIntoForm();
+    setState(() => _prepareNextLine(savedName));
     return true;
+  }
+
+  void _prepareNextLine(String productName) {
+    _formRevision++;
+    _editIndex = null;
+    _nameCtrl.text = productName;
+    _qtyCtrl.text = '';
+    _productId = ProductCatalogCache.instance.resolveItem(productName)?.id;
+    _photoBytes = null;
+    _photoFilename = null;
+    _localKey = null;
+    _formDirty = false;
   }
 
   Future<bool> _saveEditedLine() async {
@@ -609,10 +629,17 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       return false;
     }
 
+    final savedName = _nameCtrl.text.trim();
+    await GoodsEntryPrefs.save(
+      phase: widget.phase,
+      employee: widget.isEmployee,
+      name: savedName,
+      qty: _qtyCtrl.text.trim(),
+    );
     final entry = _entryFromForm(id: _lines[index].id);
     setState(() {
       _lines[index] = entry;
-      _formDirty = false;
+      _prepareNextLine(savedName);
     });
     return true;
   }
@@ -1130,6 +1157,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   void _onPhotoChanged(Uint8List? bytes) {
     _photoHotSaveTimer?.cancel();
     setState(() {
+      _formRevision++;
       _photoBytes = bytes;
       _formDirty = true;
       if (bytes != null) {
@@ -1140,12 +1168,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
         if (_localKey != null) _pendingPhotos.remove(_localKey);
         _photoFilename = null;
       }
-    });
-    if (bytes == null || !widget.isEmployee) return;
-    _photoHotSaveTimer = Timer(const Duration(milliseconds: 350), () {
-      if (!mounted || !_editable) return;
-      if (!_isDraftValid) return;
-      unawaited(_confirmLine());
     });
   }
 

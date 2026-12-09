@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
@@ -7,7 +8,10 @@ import 'package:flutter/material.dart';
 import '../../media/photo_ingest.dart';
 import '../../utils/web_camera.dart';
 
-/// Web: не оборачивать CameraPreview в ClipRRect/FittedBox (HtmlElementView).
+/// Постоянный live-поток с результатом снимка поверх него.
+///
+/// CameraPreview не удаляется из дерева между снимком и следующей строкой:
+/// фото показывается overlay-слоем, а после сохранения слой просто исчезает.
 class GoodsInlineCameraBox extends StatefulWidget {
   const GoodsInlineCameraBox({
     super.key,
@@ -39,12 +43,13 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   static List<CameraDescription>? _cachedCameras;
 
   bool get _hasPhoto => widget.photoBytes != null;
+  bool get _useLiveCamera => useLiveCameraPreview;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (!_hasPhoto) {
+    if (_useLiveCamera) {
       _open();
     }
   }
@@ -52,29 +57,24 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   @override
   void didUpdateWidget(covariant GoodsInlineCameraBox oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Снимок / следующая строка: поток не рвём — иначе web снова зовёт getUserMedia.
-    if (!_hasPhoto &&
-        oldWidget.photoBytes != null &&
-        _controller == null &&
-        _openTask == null) {
+    if (_controller == null && _openTask == null && _useLiveCamera) {
       _open();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Не гасим камеру на inactive: диалог разрешения / краткий blur
-    // иначе даёт цикл close → open → getUserMedia → снова запрос.
+    // Не гасим на inactive: диалог разрешения / краткий blur иначе
+    // даёт цикл close → open → getUserMedia → снова запрос.
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
       if (_controller != null) {
-        _close();
+        unawaited(_close());
       }
       return;
     }
     if (state == AppLifecycleState.resumed &&
-        !_hasPhoto &&
         _controller == null &&
         _openTask == null) {
       _open();
@@ -96,7 +96,6 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   Future<void> takePhoto() => _shoot();
 
   Future<void> _open() {
-    if (_hasPhoto) return Future.value();
     final pending = _openTask;
     if (pending != null) return pending;
     final task = _openOnce();
@@ -115,19 +114,10 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   }
 
   Future<void> _openOnce() async {
-    if (!useLiveCameraPreview) {
+    if (!_useLiveCamera) {
       if (mounted) {
-        setState(() {
-          _error = kIsWeb && !webLiveCameraSupported()
-              ? 'Откройте https://…:8443/app/ для камеры'
-              : 'Камера недоступна на этой платформе';
-        });
+        setState(() => _error = null);
       }
-      return;
-    }
-    final existing = _controller;
-    if (existing != null && existing.value.isInitialized) {
-      if (mounted) setState(() => _error = null);
       return;
     }
     final gen = ++_openGen;
@@ -150,9 +140,10 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
         (c) => c.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
+      // Не используем low/medium: на весах и этикетках должны читаться детали.
       final controller = CameraController(
         cam,
-        kIsWeb ? ResolutionPreset.low : ResolutionPreset.medium,
+        ResolutionPreset.high,
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.jpeg,
       );
@@ -185,7 +176,14 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
       try {
         await c.dispose();
       } catch (_) {}
+      // camera_web останавливает MediaStream синхронно, но браузер освобождает
+      // устройство позже. Без паузы следующий controller получает старый кадр
+      // или чёрный preview: https://github.com/flutter/flutter/issues/183390
+      if (kIsWeb) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
     }
+    if (mounted) setState(() {});
   }
 
   Future<void> _shoot() async {
@@ -197,9 +195,9 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_error ?? 'Камера не готова')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(_error ?? 'Камера не готова')));
       }
       return;
     }
@@ -214,7 +212,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
         originalFileName: 'goods_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
       if (!mounted) return;
-      // Превью прячем через photoBytes; MediaStream оставляем для следующей строки.
+      // Поток не закрываем: снимок станет overlay поверх продолжающегося preview.
       widget.onPhotoChanged(prepared.bytes);
     } catch (_) {
       if (mounted) {
@@ -229,7 +227,6 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
 
   Widget _border({required Widget child}) {
     final scheme = Theme.of(context).colorScheme;
-    // Без ClipRRect — иначе на web превью чёрное.
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Colors.black,
@@ -255,7 +252,19 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
       );
     }
     if (c == null || _init == null) {
-      return const Center(child: CircularProgressIndicator(color: Colors.white70));
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.photo_camera_outlined, size: 56, color: Colors.white70),
+            SizedBox(height: 8),
+            Text(
+              'Нажмите кнопку камеры',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ],
+        ),
+      );
     }
     return FutureBuilder<void>(
       future: _init,
@@ -267,23 +276,22 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
           );
         }
         return SizedBox.expand(
-          child: KeyedSubtree(
-            key: ValueKey(c),
-            child: CameraPreview(c),
-          ),
+          child: KeyedSubtree(key: ValueKey(c), child: CameraPreview(c)),
         );
       },
     );
   }
 
   Widget _photo() {
+    final bytes = widget.photoBytes!;
     return Stack(
       fit: StackFit.expand,
       children: [
         Image.memory(
-          widget.photoBytes!,
+          bytes,
+          key: ValueKey<int>(identityHashCode(bytes) ^ bytes.length),
           fit: BoxFit.contain,
-          gaplessPlayback: true,
+          gaplessPlayback: false,
         ),
         Positioned(
           top: 8,
@@ -303,8 +311,18 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   }
 
   Widget _body() {
-    final child = _hasPhoto ? _photo() : _preview();
-    final boxed = _border(child: child);
+    final boxed = _border(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Offstage(
+            offstage: _hasPhoto,
+            child: _preview(),
+          ),
+          if (_hasPhoto) _photo(),
+        ],
+      ),
+    );
     if (widget.fill) return SizedBox.expand(child: boxed);
     return AspectRatio(aspectRatio: 4 / 3, child: boxed);
   }
