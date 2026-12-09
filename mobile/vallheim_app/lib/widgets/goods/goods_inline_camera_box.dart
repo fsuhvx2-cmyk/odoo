@@ -5,6 +5,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../media/photo_capture.dart';
 import '../../media/photo_ingest.dart';
 import '../../utils/web_camera.dart';
 
@@ -44,6 +45,9 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   static List<CameraDescription>? _cachedCameras;
 
   bool get _hasPhoto => widget.photoBytes != null;
+  // Первая стабильная реализация в репозитории не держала MediaStream на web:
+  // системная камера возвращала один XFile через image_picker.
+  bool get _useLiveCamera => !kIsWeb && useLiveCameraPreview;
 
   @override
   void initState() {
@@ -120,13 +124,9 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   }
 
   Future<void> _openOnce() async {
-    if (!useLiveCameraPreview) {
+    if (!_useLiveCamera) {
       if (mounted) {
-        setState(() {
-          _error = kIsWeb && !webLiveCameraSupported()
-              ? 'Откройте https://…:8443/app/ для камеры'
-              : 'Камера недоступна на этой платформе';
-        });
+        setState(() => _error = null);
       }
       return;
     }
@@ -198,6 +198,18 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
 
   Future<void> _shoot() async {
     if (_busy || _hasPhoto) return;
+    if (!_useLiveCamera) {
+      setState(() => _busy = true);
+      try {
+        final photo = await PhotoCapture.pick(context);
+        if (photo != null && mounted) {
+          widget.onPhotoChanged(photo.bytes);
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     final c = _controller;
     if (c == null || !c.value.isInitialized) {
       await _open();
@@ -266,7 +278,17 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
     }
     if (c == null || _init == null) {
       return const Center(
-        child: CircularProgressIndicator(color: Colors.white70),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.photo_camera_outlined, size: 56, color: Colors.white70),
+            SizedBox(height: 8),
+            Text(
+              'Нажмите кнопку камеры',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ],
+        ),
       );
     }
     return FutureBuilder<void>(
