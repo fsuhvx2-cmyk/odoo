@@ -595,7 +595,15 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       setState(() => _editIndex = _lines.length - 1);
       return true;
     }
-    setState(() => _editIndex = null);
+    // Сразу сбрасываем фото формы — иначе после галочки висит прошлый снимок,
+    // пока подтянутся prefs, а камера не откроет новый поток.
+    setState(() {
+      _editIndex = null;
+      _photoBytes = null;
+      _photoFilename = null;
+      _localKey = null;
+      _formDirty = false;
+    });
     await _loadPrefsIntoForm();
     return true;
   }
