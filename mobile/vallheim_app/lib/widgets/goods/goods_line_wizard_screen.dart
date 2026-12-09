@@ -93,8 +93,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
   Uint8List? _photoBytes;
   String? _photoFilename;
   String? _localKey;
-  GlobalKey<GoodsInlineCameraBoxState> _cameraKey =
-      GlobalKey<GoodsInlineCameraBoxState>();
+  final _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
   int _formRevision = 0;
 
   List<Map<String, dynamic>> _peerLines = [];
@@ -134,7 +133,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
 
   void _resetEmptyForm() {
     _formRevision++;
-    _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
     _nameCtrl.text = '';
     _qtyCtrl.text = '';
     _productId = null;
@@ -360,7 +358,7 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
     };
   }
 
-  Future<void> _loadPrefsIntoForm({bool resetCamera = true}) async {
+  Future<void> _loadPrefsIntoForm() async {
     final revision = ++_formRevision;
     final prefs = await GoodsEntryPrefs.load(
       phase: widget.phase,
@@ -368,9 +366,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
     );
     if (!mounted || revision != _formRevision) return;
     setState(() {
-      if (resetCamera) {
-        _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
-      }
       _nameCtrl.text = prefs.name;
       _qtyCtrl.text = '';
       _productId = prefs.name.isEmpty
@@ -392,7 +387,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
 
   void _loadLineIntoForm(_GoodsLineEntry line) {
     final revision = ++_formRevision;
-    _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
     setState(() {
       _productId = line.productId;
       _nameCtrl.text = line.productName;
@@ -610,19 +604,20 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       setState(() => _editIndex = _lines.length - 1);
       return true;
     }
-    // Сразу сбрасываем фото формы — иначе после галочки висит прошлый снимок,
-    // пока подтянутся prefs, а камера не откроет новый поток.
-    setState(() {
-      _formRevision++;
-      _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
-      _editIndex = null;
-      _photoBytes = null;
-      _photoFilename = null;
-      _localKey = null;
-      _formDirty = false;
-    });
-    await _loadPrefsIntoForm(resetCamera: false);
+    setState(() => _prepareNextLine(savedName));
     return true;
+  }
+
+  void _prepareNextLine(String productName) {
+    _formRevision++;
+    _editIndex = null;
+    _nameCtrl.text = productName;
+    _qtyCtrl.text = '';
+    _productId = ProductCatalogCache.instance.resolveItem(productName)?.id;
+    _photoBytes = null;
+    _photoFilename = null;
+    _localKey = null;
+    _formDirty = false;
   }
 
   Future<bool> _saveEditedLine() async {
@@ -634,10 +629,17 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
       return false;
     }
 
+    final savedName = _nameCtrl.text.trim();
+    await GoodsEntryPrefs.save(
+      phase: widget.phase,
+      employee: widget.isEmployee,
+      name: savedName,
+      qty: _qtyCtrl.text.trim(),
+    );
     final entry = _entryFromForm(id: _lines[index].id);
     setState(() {
       _lines[index] = entry;
-      _formDirty = false;
+      _prepareNextLine(savedName);
     });
     return true;
   }
@@ -1156,9 +1158,6 @@ class _GoodsLineWizardScreenState extends State<GoodsLineWizardScreen>
     _photoHotSaveTimer?.cancel();
     setState(() {
       _formRevision++;
-      if (bytes == null) {
-        _cameraKey = GlobalKey<GoodsInlineCameraBoxState>();
-      }
       _photoBytes = bytes;
       _formDirty = true;
       if (bytes != null) {

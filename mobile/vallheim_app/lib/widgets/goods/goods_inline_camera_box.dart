@@ -5,15 +5,13 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../media/photo_capture.dart';
 import '../../media/photo_ingest.dart';
 import '../../utils/web_camera.dart';
 
-/// Live-камера: превью → снимок → показать фото / переснять.
+/// Постоянный live-поток с результатом снимка поверх него.
 ///
-/// После снимка поток закрываем и открываем снова на новой строке —
-/// иначе на web превью часто «залипает» на прошлом кадре.
-/// Без ClipRRect/FittedBox вокруг [CameraPreview] (HtmlElementView).
+/// CameraPreview не удаляется из дерева между снимком и следующей строкой:
+/// фото показывается overlay-слоем, а после сохранения слой просто исчезает.
 class GoodsInlineCameraBox extends StatefulWidget {
   const GoodsInlineCameraBox({
     super.key,
@@ -45,15 +43,13 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   static List<CameraDescription>? _cachedCameras;
 
   bool get _hasPhoto => widget.photoBytes != null;
-  // Первая стабильная реализация в репозитории не держала MediaStream на web:
-  // системная камера возвращала один XFile через image_picker.
-  bool get _useLiveCamera => !kIsWeb && useLiveCameraPreview;
+  bool get _useLiveCamera => useLiveCameraPreview;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (!_hasPhoto) {
+    if (_useLiveCamera) {
       _open();
     }
   }
@@ -61,11 +57,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   @override
   void didUpdateWidget(covariant GoodsInlineCameraBox oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_hasPhoto && oldWidget.photoBytes == null) {
-      // Снимок сделан — поток больше не нужен, покажем статичное фото.
-      unawaited(_close());
-    } else if (!_hasPhoto && oldWidget.photoBytes != null) {
-      // Строка сохранена / пересъёмка — снова живое превью.
+    if (_controller == null && _openTask == null && _useLiveCamera) {
       _open();
     }
   }
@@ -83,7 +75,6 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
       return;
     }
     if (state == AppLifecycleState.resumed &&
-        !_hasPhoto &&
         _controller == null &&
         _openTask == null) {
       _open();
@@ -105,7 +96,6 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   Future<void> takePhoto() => _shoot();
 
   Future<void> _open() {
-    if (_hasPhoto) return Future.value();
     final pending = _openTask;
     if (pending != null) return pending;
     final task = _openOnce();
@@ -198,18 +188,6 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
 
   Future<void> _shoot() async {
     if (_busy || _hasPhoto) return;
-    if (!_useLiveCamera) {
-      setState(() => _busy = true);
-      try {
-        final photo = await PhotoCapture.pick(context);
-        if (photo != null && mounted) {
-          widget.onPhotoChanged(photo.bytes);
-        }
-      } finally {
-        if (mounted) setState(() => _busy = false);
-      }
-      return;
-    }
     final c = _controller;
     if (c == null || !c.value.isInitialized) {
       await _open();
@@ -234,10 +212,7 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
         originalFileName: 'goods_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
       if (!mounted) return;
-      // Сначала полностью освобождаем web MediaStream и лишь затем публикуем
-      // фото в форму. Тогда галочка не может пересоздать камеру во время dispose.
-      await _close();
-      if (!mounted) return;
+      // Поток не закрываем: снимок станет overlay поверх продолжающегося preview.
       widget.onPhotoChanged(prepared.bytes);
     } catch (_) {
       if (mounted) {
@@ -336,8 +311,18 @@ class GoodsInlineCameraBoxState extends State<GoodsInlineCameraBox>
   }
 
   Widget _body() {
-    final child = _hasPhoto ? _photo() : _preview();
-    final boxed = _border(child: child);
+    final boxed = _border(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Offstage(
+            offstage: _hasPhoto,
+            child: _preview(),
+          ),
+          if (_hasPhoto) _photo(),
+        ],
+      ),
+    );
     if (widget.fill) return SizedBox.expand(child: boxed);
     return AspectRatio(aspectRatio: 4 / 3, child: boxed);
   }
